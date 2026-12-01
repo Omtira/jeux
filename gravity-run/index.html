@@ -1,0 +1,732 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Est-ce que basculer entre sol et plafond à pleine vitesse donne envie de relancer « encore une » ? -->
+<!-- Date: 2026-11-29 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gravity Run</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #03050d; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 16px; font: 700 18px 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; color: #e8fbff;
+    background: rgba(3,5,16,0.8); border: 2px solid #3fe0ff; border-radius: 3px; text-decoration: none;
+    box-shadow: 0 0 14px -4px #3fe0ff;
+  }
+  #back:hover { background: #0d1a44; }
+  #back:focus-visible { outline: 3px solid #ffd24a; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script>
+'use strict';
+// Gravity Run: one key flips gravity between the floor and the ceiling of a neon corridor.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
+const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
+const W = 1280, H = 720;        // logical size
+const PIXEL = false;
+const FONT = "'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+const TITLE = 'GRAVITY RUN';
+const CONTROLS = ['Espace, clic ou toucher : basculer la gravité', 'P : pause  ·  M : son', 'R : relancer après une chute'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 7;
+function fx() { // cosmetic randomness only (sparks), so effects never change the course
+  fxSeed = (fxSeed + 0x6D2B79F5) | 0;
+  let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = [];
+const REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  const s = PIXEL ? Math.max(1, Math.floor(k)) : k;
+  const r = PIXEL ? 1 : s * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * s) + 'px'; canvas.style.height = Math.round(H * s) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * s) / 2)) + 'px';
+  canvas.style.imageRendering = PIXEL ? 'pixelated' : 'auto';
+  ctx.setTransform(r, 0, 0, r, 0, 0); ctx.imageSmoothingEnabled = !PIXEL;
+  baseTransform = [r, 0, 0, r, 0, 0];
+}
+let baseTransform = [1, 0, 0, 1, 0, 0];
+addEventListener('resize', fit); fit();
+function clear(c) { ctx.fillStyle = c; ctx.fillRect(0, 0, W, H); }
+function text(s, x, y, size, c, align = 'center', weight = 600) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function glowText(s, x, y, size, c, glow, align = 'center', weight = 700) {
+  ctx.save(); ctx.globalAlpha = 0.35;
+  for (const o of [[-2, 0], [2, 0], [0, -2], [0, 2]]) text(s, x + o[0], y + o[1], size, glow, align, weight);
+  ctx.restore(); text(s, x, y, size, c, align, weight);
+}
+
+// ---- Input: keys by position (event.code), OS key repeat ignored ------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('pointerdown', e => { startAudio(); hit.add('Pointer'); e.preventDefault(); });
+addEventListener('blur', () => { down.clear(); if (scene === 'play' && !state.dead) scene = 'pause'; });
+const flipPressed = () => pressed('Space') || pressed('ArrowUp') || pressed('ArrowDown') || pressed('Pointer');
+
+// ---- Audio: started on first input, mute on M --------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'square', vol = 0.3, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function sweep(f0, f1, dur, type = 'sawtooth', vol = 0.2) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function noise(dur, vol = 0.4) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * (1 - i / n);
+  const s = ac.createBufferSource(), g = ac.createGain(), f = ac.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.value = 1400;
+  s.buffer = b; g.gain.value = vol; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  step(alt) { tone(alt ? 120 : 95, 0.05, 'triangle', tune.step_volume); },
+  flip(up) { up ? sweep(220, 880, 0.16, 'sawtooth', 0.12) : sweep(880, 220, 0.16, 'sawtooth', 0.12); },
+  land() { tone(70, 0.1, 'sine', 0.35); tone(140, 0.05, 'square', 0.06); },
+  coin(n) { tone(1320 + (n % 4) * 110, 0.06, 'square', 0.1); tone(1760 + (n % 4) * 110, 0.09, 'square', 0.08, 0.05); },
+  die() { noise(0.45, 0.5); sweep(300, 50, 0.5, 'square', 0.18); },
+  level() { [523, 659, 784].forEach((f, i) => tone(f, 0.12, 'triangle', 0.14, i * 0.07)); },
+  record() { [659, 784, 1046].forEach((f, i) => tone(f, 0.16, 'triangle', 0.16, i * 0.09)); },
+};
+
+// ---- The corridor ---------------------------------------------------------------------
+const CEIL = 150, FLOOR = 570, MID = (CEIL + FLOOR) / 2;
+const RUN_X = 340;              // where the runner sits on screen
+const HW = 13, HH = 22;         // runner hitbox half size, px
+const PX_PER_M = 50;
+
+// Hand-made chunks, in seconds of running at the speed they are laid at, so each one stays
+// passable as the run speeds up. s: 'F' floor or 'C' ceiling. t: start, d: length.
+const CHUNKS = [
+  // tier 0: one thing at a time
+  { tier: 0, L: 1.5, items: [{ k: 'spike', s: 'F', t: 0, d: 0.35 }] },
+  { tier: 0, L: 1.5, items: [{ k: 'spike', s: 'C', t: 0, d: 0.35 }] },
+  { tier: 0, L: 1.9, items: [{ k: 'coins', s: 'F', t: 0, d: 0.55, n: 4 }, { k: 'spike', s: 'F', t: 0.95, d: 0.3 }] },
+  { tier: 0, L: 2.1, items: [{ k: 'spike', s: 'F', t: 0, d: 0.3 }, { k: 'coins', s: 'C', t: 0.1, d: 0.5, n: 4 }, { k: 'spike', s: 'C', t: 1.25, d: 0.3 }] },
+  { tier: 0, L: 1.8, items: [{ k: 'spike', s: 'C', t: 0, d: 0.6 }, { k: 'coins', s: 'F', t: 0.05, d: 0.5, n: 4 }] },
+  // tier 1: chains and the first gaps
+  { tier: 1, L: 2.5, items: [{ k: 'spike', s: 'F', t: 0, d: 0.3 }, { k: 'spike', s: 'C', t: 0.85, d: 0.3 }, { k: 'spike', s: 'F', t: 1.7, d: 0.3 }] },
+  { tier: 1, L: 1.5, items: [{ k: 'gap', s: 'F', t: 0, d: 0.5 }, { k: 'coins', s: 'C', t: 0, d: 0.5, n: 4 }] },
+  { tier: 1, L: 2.1, items: [{ k: 'gap', s: 'C', t: 0, d: 0.5 }, { k: 'spike', s: 'F', t: 1.05, d: 0.35 }] },
+  { tier: 1, L: 1.7, items: [{ k: 'spike', s: 'F', t: 0, d: 0.9 }, { k: 'coins', s: 'C', t: 0.1, d: 0.7, n: 5 }] },
+  { tier: 1, L: 2.3, items: [{ k: 'spike', s: 'C', t: 0, d: 0.3 }, { k: 'gap', s: 'F', t: 0.8, d: 0.45 }, { k: 'coins', s: 'F', t: 0, d: 0.45, n: 3 }] },
+  // tier 2: blades and tight alternation
+  { tier: 2, L: 1.4, items: [{ k: 'blade', t: 0.3 }] },
+  { tier: 2, L: 2.6, items: [{ k: 'gap', s: 'F', t: 0, d: 0.4 }, { k: 'gap', s: 'C', t: 0.9, d: 0.4 }, { k: 'gap', s: 'F', t: 1.8, d: 0.4 }] },
+  { tier: 2, L: 2.8, items: [{ k: 'spike', s: 'F', t: 0, d: 0.25 }, { k: 'spike', s: 'C', t: 0.7, d: 0.25 }, { k: 'spike', s: 'F', t: 1.4, d: 0.25 }, { k: 'spike', s: 'C', t: 2.1, d: 0.25 }] },
+  { tier: 2, L: 1.9, items: [{ k: 'blade', t: 0, ph: 0 }, { k: 'blade', t: 0.8, ph: Math.PI }] },
+  { tier: 2, L: 2.0, items: [{ k: 'blade', t: 0.2 }, { k: 'coins', s: 'F', t: 0.7, d: 0.5, n: 4 }, { k: 'spike', s: 'F', t: 1.4, d: 0.3 }] },
+  // tier 3: dense
+  { tier: 3, L: 2.7, items: [{ k: 'spike', s: 'F', t: 0, d: 0.6 }, { k: 'blade', t: 0.95 }, { k: 'spike', s: 'C', t: 1.6, d: 0.6 }] },
+  { tier: 3, L: 2.8, items: [{ k: 'gap', s: 'F', t: 0, d: 0.9 }, { k: 'coins', s: 'C', t: 0.1, d: 0.7, n: 5 }, { k: 'blade', t: 1.35 }, { k: 'gap', s: 'C', t: 2.0, d: 0.6 }] },
+  { tier: 3, L: 2.2, items: [{ k: 'spike', s: 'C', t: 0, d: 0.2 }, { k: 'spike', s: 'F', t: 0.55, d: 0.2 }, { k: 'spike', s: 'C', t: 1.1, d: 0.2 }, { k: 'spike', s: 'F', t: 1.65, d: 0.2 }] },
+];
+// The first stretch after the safe start: it teaches the flip by doing.
+const TUTORIAL = { L: 3.4, items: [
+  { k: 'spike', s: 'F', t: 0, d: 0.45 },
+  { k: 'coins', s: 'C', t: 0.3, d: 0.6, n: 4 },
+  { k: 'spike', s: 'C', t: 1.45, d: 0.4 },
+  { k: 'spike', s: 'F', t: 2.7, d: 0.4 },
+] };
+
+// ---- Best, kept between visits ------------------------------------------------------------
+let best = { dist: 0, score: 0 };
+try { best = Object.assign(best, JSON.parse(localStorage.getItem('gravity-run-best') || '{}')); } catch (e) {}
+function saveBest() { try { localStorage.setItem('gravity-run-best', JSON.stringify(best)); } catch (e) {} }
+
+// ---- Scenes ---------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = {
+    t: 0, score: 0, gained: '', dist: 0, coins: 0,
+    x: 0, y: FLOOR - HH, vy: 0, dir: 1, grounded: true, coyote: 0, buffer: 0,
+    py: FLOOR - HH, px: 0, angle: 0, squash: 0, strideAcc: 0, strideAlt: false,
+    speed: tune.speed_start, level: 0, tier: 0, flips: 0,
+    items: [], cursor: tune.safe_start * tune.speed_start, lastChunk: -1, tutorialDone: false,
+    trail: [], waves: [], sparks: [], flash: 0, levelFlash: 0,
+    dead: false, deadT: 0, cause: '', overT: 0, newRecord: false,
+  };
+}
+function speedTarget() {
+  const lv = Math.floor(state.t / tune.speed_step_time);
+  return Math.min(tune.speed_max, tune.speed_start + lv * tune.speed_step);
+}
+function zoom() {
+  const f = Math.max(0, Math.min(1, (state.speed - tune.speed_start) / Math.max(1, tune.speed_max - tune.speed_start)));
+  return 1 - tune.widen * f * (REDUCED ? 0.4 : 1);
+}
+function spawnChunk(ch) {
+  const v = state.speed, base = state.cursor;
+  for (const it of ch.items) {
+    const x = base + it.t * v;
+    if (it.k === 'spike' || it.k === 'gap') state.items.push({ k: it.k, s: it.s, x, w: it.d * v });
+    else if (it.k === 'blade') state.items.push({ k: 'blade', x, ph: it.ph !== undefined ? it.ph : rng() * Math.PI * 2 });
+    else if (it.k === 'coins') {
+      const y = it.s === 'F' ? FLOOR - HH : CEIL + HH;
+      for (let i = 0; i < it.n; i++) state.items.push({ k: 'coin', x: x + (it.n > 1 ? i / (it.n - 1) : 0) * it.d * v, y, got: false });
+    }
+  }
+  const gap = tune.chunk_gap * (state.tier >= 3 ? tune.dense_gap : 1);
+  state.cursor = base + (ch.L + gap) * v;
+}
+function pickChunk() {
+  const pool = [];
+  CHUNKS.forEach((c, i) => {
+    if (c.tier > state.tier || i === state.lastChunk) return;
+    const w = c.tier === state.tier ? 3 : 1;
+    for (let k = 0; k < w; k++) pool.push(i);
+  });
+  const i = pool[Math.floor(rng() * pool.length)];
+  state.lastChunk = i;
+  return CHUNKS[i];
+}
+function solidAt(side, x0, x1) { // is any part of [x0, x1] over this surface's solid ground?
+  for (const it of state.items) if (it.k === 'gap' && it.s === side && it.x <= x0 && it.x + it.w >= x1) return false;
+  return true;
+}
+function bladeY(b, t) {
+  const amp = (FLOOR - CEIL) / 2 - 8;
+  return MID + amp * Math.sin((t / tune.blade_period) * Math.PI * 2 + b.ph);
+}
+function die(cause) {
+  if (state.dead) return;
+  state.dead = true; state.deadT = 0; state.cause = cause;
+  sfx.die();
+  for (let i = 0; i < 36; i++) {
+    const a = fx() * Math.PI * 2, s = 150 + fx() * 650;
+    state.sparks.push({ x: state.x, y: state.y, vx: Math.cos(a) * s + state.speed * 0.3, vy: Math.sin(a) * s, life: 0.6 + fx() * 0.6, c: fx() < 0.5 ? '#7ff6ff' : '#fff4e0' });
+  }
+  state.score = Math.floor(state.dist) + state.coins * tune.coin_value;
+  state.newRecord = state.dist > best.dist + 0.001;
+  if (state.newRecord) best.dist = Math.floor(state.dist);
+  if (state.score > best.score) best.score = state.score;
+  saveBest();
+  state.gained = state.newRecord ? 'Nouveau record !' : 'Course terminée';
+  events.push({ type: 'death', cause, dist: Math.floor(state.dist) });
+}
+function doFlip() {
+  state.dir *= -1; state.vy = state.dir * tune.flip_kick;
+  state.grounded = false; state.coyote = 0; state.buffer = 0;
+  state.flips++; state.flash = 1;
+  sfx.flip(state.dir === -1);
+  events.push({ type: 'flip', dir: state.dir });
+}
+function land() {
+  state.grounded = true; state.vy = 0;
+  state.y = state.dir === 1 ? FLOOR - HH : CEIL + HH;
+  state.squash = tune.squash;
+  state.waves.push({ x: state.x, s: state.dir === 1 ? 'F' : 'C', t: 0 });
+  sfx.land();
+  if (state.buffer > 0) doFlip();
+}
+
+function updateRun(dt) {
+  state.px = state.x; state.py = state.y;
+  // effects keep moving, even after a crash
+  state.flash = Math.max(0, state.flash - dt * 5);
+  state.levelFlash = Math.max(0, state.levelFlash - dt);
+  state.squash = Math.max(0, state.squash - dt * 2.2);
+  for (const w of state.waves) w.t += dt;
+  state.waves = state.waves.filter(w => w.t < 0.6);
+  for (const s of state.sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 900 * dt; s.life -= dt; }
+  state.sparks = state.sparks.filter(s => s.life > 0);
+  if (state.dead) {
+    state.deadT += dt;
+    if (state.deadT >= tune.death_delay) { scene = 'over'; state.overT = 0; if (state.newRecord) sfx.record(); }
+    return;
+  }
+
+  state.t += dt;
+  // speed rises in steps, eased
+  const target = speedTarget();
+  if (target > state.speed) state.speed = Math.min(target, state.speed + tune.speed_ease * dt);
+  const lv = Math.floor(state.t / tune.speed_step_time);
+  if (lv > state.level && state.speed < tune.speed_max + 1 && tune.speed_start + lv * tune.speed_step <= tune.speed_max + tune.speed_step) { state.level = lv; state.levelFlash = 1.2; sfx.level(); }
+  state.tier = state.t >= tune.tier3_time ? 3 : state.t >= tune.tier2_time ? 2 : state.t >= tune.tier1_time ? 1 : 0;
+
+  // the course ahead
+  const ahead = state.x + (W - RUN_X) / 0.85 + 300;
+  while (state.cursor < ahead) {
+    if (!state.tutorialDone) { spawnChunk(TUTORIAL); state.tutorialDone = true; }
+    else spawnChunk(pickChunk());
+  }
+  state.items = state.items.filter(it => (it.x + (it.w || 0)) > state.x - RUN_X - 200);
+
+  // run
+  state.x += state.speed * dt;
+  state.dist = state.x / PX_PER_M;
+  state.score = Math.floor(state.dist) + state.coins * tune.coin_value;
+
+  // flip, forgiving: a late press off an edge (coyote) and an early press before landing (buffer)
+  if (flipPressed()) {
+    if (state.grounded || state.coyote > 0) doFlip();
+    else state.buffer = tune.buffer;
+  }
+  state.buffer = Math.max(0, state.buffer - dt);
+  state.coyote = Math.max(0, state.coyote - dt);
+
+  const x0 = state.x - HW, x1 = state.x + HW;
+  const side = state.dir === 1 ? 'F' : 'C';
+  if (state.grounded) {
+    if (!solidAt(side, x0, x1)) { state.grounded = false; state.coyote = tune.coyote; }
+    else {
+      state.strideAcc += state.speed * dt;
+      if (state.strideAcc >= tune.stride) { state.strideAcc -= tune.stride; state.strideAlt = !state.strideAlt; sfx.step(state.strideAlt); }
+    }
+  }
+  if (!state.grounded) {
+    state.vy += state.dir * tune.gravity * dt;
+    state.vy = Math.max(-tune.max_fall, Math.min(tune.max_fall, state.vy));
+    const prevEdge = state.dir === 1 ? state.y + HH : state.y - HH;
+    state.y += state.vy * dt;
+    if (state.dir === 1) {
+      const bottom = state.y + HH;
+      if (bottom >= FLOOR && prevEdge <= FLOOR + 6 && solidAt('F', x0, x1)) land();
+      else if (bottom > FLOOR + 6 && solidAt('F', x0, x1)) die('bord');
+      else if (state.y - HH > FLOOR + 30) die('chute');
+    } else {
+      const top = state.y - HH;
+      if (top <= CEIL && prevEdge >= CEIL - 6 && solidAt('C', x0, x1)) land();
+      else if (top < CEIL - 6 && solidAt('C', x0, x1)) die('bord');
+      else if (state.y + HH < CEIL - 30) die('chute');
+    }
+  }
+
+  // hazards and coins
+  const ins = tune.hit_inset, sh = tune.spike_height;
+  const ry0 = state.y - HH, ry1 = state.y + HH;
+  for (const it of state.items) {
+    if (it.k === 'spike') {
+      if (x1 < it.x + ins || x0 > it.x + it.w - ins) continue;
+      if (it.s === 'F' ? ry1 > FLOOR - sh + ins : ry0 < CEIL + sh - ins) die('pics');
+    } else if (it.k === 'blade') {
+      const by = bladeY(it, state.t), r = tune.blade_radius - ins;
+      const cx = Math.max(x0, Math.min(it.x, x1)), cy = Math.max(ry0, Math.min(by, ry1));
+      if ((cx - it.x) ** 2 + (cy - by) ** 2 < r * r) die('lame');
+    } else if (it.k === 'coin' && !it.got) {
+      if (Math.abs(it.x - state.x) < 30 && Math.abs(it.y - state.y) < 36) {
+        it.got = true; state.coins++; sfx.coin(state.coins);
+        for (let i = 0; i < 8; i++) { const a = fx() * Math.PI * 2; state.sparks.push({ x: it.x, y: it.y, vx: Math.cos(a) * 220, vy: Math.sin(a) * 220, life: 0.35, c: '#ffd24a' }); }
+      }
+    }
+    if (state.dead) break;
+  }
+
+  // the trail follows the flip
+  state.trail.push({ x: state.x, y: state.y });
+  if (state.trail.length > 16) state.trail.shift();
+}
+
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() { drawFigures(); },
+  },
+  title: {
+    update(dt) {
+      state.t += dt; state.x += 120 * dt;
+      if (pressed('Enter') || flipPressed()) { reset(); scene = 'play'; }
+    },
+    draw() { drawTitle(); },
+  },
+  play: {
+    update(dt) {
+      if (!state.dead && (pressed('KeyP') || pressed('Escape'))) { scene = 'pause'; return; }
+      updateRun(dt);
+    },
+    draw() { drawWorld(); drawHUD(); },
+  },
+  pause: {
+    update() { if (pressed('KeyP') || pressed('Escape') || pressed('Enter')) scene = 'play'; },
+    draw() {
+      drawWorld(); drawHUD();
+      ctx.fillStyle = 'rgba(3,5,16,0.6)'; ctx.fillRect(0, 0, W, H);
+      glowText('Pause', W / 2, H / 2 - 20, 56, '#e8fbff', '#3fe0ff');
+      text('P ou Entrée pour reprendre', W / 2, H / 2 + 40, 24, '#9fc6dd');
+    },
+  },
+  over: {
+    update(dt) {
+      state.overT += dt;
+      updateRun(dt);
+      if (pressed('KeyR') || pressed('Enter') || (state.overT > tune.restart_lock && flipPressed())) { reset(); scene = 'play'; }
+    },
+    draw() { drawWorld(); drawOver(); },
+  },
+};
+
+// ---- Drawing: neon on deep navy ---------------------------------------------------------
+const C = {
+  bg0: '#050817', bg1: '#0b1433', grid: 'rgba(60,110,210,', panel: '#070b1c', panelEdge: '#0f1a3d',
+  surf: '#3fe0ff', surfHot: '#c8fbff', runner: '#fff4e0', runnerShade: '#9fb4d8', visor: '#3fe0ff',
+  spike: '#ff2bd6', spikeDark: '#6d0b5e', spikeEdge: '#ffb0f2', blade: '#ff3b5c', bladeDark: '#5c0a1c',
+  coin: '#ffd24a', coinLight: '#fff6c8', warn: '#ff3b8a',
+};
+let bgGrad = null;
+function background(camX) {
+  if (!bgGrad) { bgGrad = ctx.createLinearGradient(0, CEIL, 0, FLOOR); bgGrad.addColorStop(0, C.bg1); bgGrad.addColorStop(0.5, C.bg0); bgGrad.addColorStop(1, C.bg1); }
+  ctx.fillStyle = bgGrad; ctx.fillRect(-400, -200, W + 1200, H + 400);
+  // two grid layers in parallax, held dark behind play
+  for (const [sp, f, a] of [[64, 0.2, 0.14], [160, 0.45, 0.22]]) {
+    ctx.strokeStyle = C.grid + a + ')'; ctx.lineWidth = 1; ctx.beginPath();
+    const off = -((camX * f) % sp);
+    for (let x = off - sp * 4; x < W + sp * 4; x += sp) { ctx.moveTo(x, CEIL); ctx.lineTo(x, FLOOR); }
+    for (let y = CEIL + sp / 2; y < FLOOR; y += sp / 2) { ctx.moveTo(-400, y); ctx.lineTo(W + 800, y); }
+    ctx.stroke();
+  }
+  // a faint centre line: the axis the runner flips across
+  ctx.strokeStyle = 'rgba(63,224,255,0.08)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-400, MID); ctx.lineTo(W + 800, MID); ctx.stroke();
+}
+function surfaceSpans(side, vx0, vx1) {
+  const gaps = state.items.filter(it => it.k === 'gap' && it.s === side && it.x + it.w > vx0 && it.x < vx1).sort((a, b) => a.x - b.x);
+  const spans = []; let x = vx0;
+  for (const g of gaps) { if (g.x > x) spans.push([x, g.x]); x = Math.max(x, g.x + g.w); }
+  if (x < vx1) spans.push([x, vx1]);
+  return { spans, gaps };
+}
+function drawSurface(side, vx0, vx1) {
+  const y = side === 'F' ? FLOOR : CEIL, dirOut = side === 'F' ? 1 : -1;
+  const { spans, gaps } = surfaceSpans(side, vx0, vx1);
+  // the pit behind a gap
+  for (const g of gaps) {
+    const gr = ctx.createLinearGradient(0, y, 0, y + dirOut * 160);
+    gr.addColorStop(0, '#02030a'); gr.addColorStop(1, '#000');
+    ctx.fillStyle = gr; ctx.fillRect(g.x, side === 'F' ? y : y - 400, g.w, 400);
+  }
+  for (const [a, b] of spans) {
+    ctx.fillStyle = C.panel; ctx.fillRect(a, side === 'F' ? y : y - 400, b - a, 400);
+    // panel seams, scrolling with the world
+    ctx.strokeStyle = C.panelEdge; ctx.lineWidth = 2; ctx.beginPath();
+    for (let x = Math.ceil(a / 120) * 120; x < b; x += 120) { ctx.moveTo(x, y + dirOut * 8); ctx.lineTo(x - dirOut * 0 + 30, y + dirOut * 60); ctx.lineTo(x + 30, y + dirOut * 200); }
+    ctx.moveTo(a, y + dirOut * 18); ctx.lineTo(b, y + dirOut * 18);
+    ctx.stroke();
+    // the glowing edge
+    for (const [lw, al] of [[16, 0.08], [8, 0.2], [3, 1]]) {
+      ctx.strokeStyle = lw === 3 ? C.surf : `rgba(63,224,255,${al})`; ctx.lineWidth = lw;
+      ctx.beginPath(); ctx.moveTo(a, y); ctx.lineTo(b, y); ctx.stroke();
+    }
+  }
+  // warning caps at each gap's lips
+  for (const g of gaps) for (const ex of [g.x, g.x + g.w]) {
+    ctx.fillStyle = C.warn;
+    ctx.beginPath(); ctx.moveTo(ex - 5, y); ctx.lineTo(ex + 5, y); ctx.lineTo(ex + 3, y + dirOut * 26); ctx.lineTo(ex - 3, y + dirOut * 26); ctx.fill();
+    ctx.fillStyle = 'rgba(255,59,138,0.18)'; ctx.fillRect(ex - 12, Math.min(y, y + dirOut * 40), 24, 40);
+  }
+}
+function drawWaves() {
+  for (const w of state.waves) {
+    const y = w.s === 'F' ? FLOOR : CEIL, k = w.t / 0.6, d = 40 + w.t * 1100;
+    ctx.strokeStyle = `rgba(200,251,255,${(1 - k) * 0.9})`; ctx.lineWidth = 4 * (1 - k) + 1;
+    ctx.beginPath();
+    ctx.moveTo(w.x - d - 50, y); ctx.lineTo(w.x - d, y);
+    ctx.moveTo(w.x + d, y); ctx.lineTo(w.x + d + 50, y);
+    ctx.stroke();
+  }
+}
+function drawSpikes(x, w, side, y = side === 'F' ? FLOOR : CEIL) {
+  const sh = tune.spike_height, n = Math.max(1, Math.round(w / 26)), bw = w / n, dir = side === 'F' ? -1 : 1;
+  ctx.fillStyle = 'rgba(255,43,214,0.15)'; ctx.fillRect(x - 4, side === 'F' ? y - sh - 10 : y, w + 8, sh + 10);
+  for (let i = 0; i < n; i++) {
+    const a = x + i * bw, tip = y + dir * sh;
+    ctx.fillStyle = C.spikeDark;
+    ctx.beginPath(); ctx.moveTo(a, y); ctx.lineTo(a + bw / 2, tip); ctx.lineTo(a + bw, y); ctx.fill();
+    ctx.fillStyle = C.spike;
+    ctx.beginPath(); ctx.moveTo(a + bw * 0.12, y); ctx.lineTo(a + bw / 2, tip); ctx.lineTo(a + bw * 0.62, y); ctx.fill();
+    ctx.strokeStyle = C.spikeEdge; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(a + bw * 0.12, y); ctx.lineTo(a + bw / 2, tip); ctx.stroke();
+  }
+}
+function drawBlade(x, y, t, rail = true) {
+  const r = tune.blade_radius;
+  if (rail) {
+    ctx.strokeStyle = 'rgba(255,59,92,0.28)'; ctx.lineWidth = 3; ctx.setLineDash([8, 10]);
+    ctx.beginPath(); ctx.moveTo(x, CEIL); ctx.lineTo(x, FLOOR); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,59,92,0.5)';
+    ctx.fillRect(x - 10, CEIL - 6, 20, 6); ctx.fillRect(x - 10, FLOOR, 20, 6);
+  }
+  ctx.save(); ctx.translate(x, y); ctx.rotate(t * 14);
+  ctx.fillStyle = 'rgba(255,59,92,0.18)'; ctx.beginPath(); ctx.arc(0, 0, r + 10, 0, Math.PI * 2); ctx.fill();
+  const teeth = 12;
+  ctx.fillStyle = C.blade; ctx.beginPath();
+  for (let i = 0; i < teeth; i++) {
+    const a0 = (i / teeth) * Math.PI * 2, a1 = a0 + Math.PI / teeth * 0.9, a2 = a0 + Math.PI * 2 / teeth;
+    ctx.lineTo(Math.cos(a0) * r * 0.74, Math.sin(a0) * r * 0.74);
+    ctx.lineTo(Math.cos(a1) * r, Math.sin(a1) * r);
+    ctx.lineTo(Math.cos(a2) * r * 0.74, Math.sin(a2) * r * 0.74);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = C.bladeDark; ctx.beginPath(); ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#ffb3c0'; ctx.lineWidth = 3;
+  ctx.beginPath(); for (let i = 0; i < 3; i++) { const a = i * Math.PI * 2 / 3; ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46); } ctx.stroke();
+  ctx.fillStyle = '#ffe0e6'; ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+function drawCoin(x, y, t) {
+  const s = Math.abs(Math.cos(t * 4 + x * 0.01)) * 0.75 + 0.25, h = 15, w = 11 * s, bob = Math.sin(t * 5 + x * 0.02) * 3;
+  ctx.fillStyle = 'rgba(255,210,74,0.2)'; ctx.beginPath(); ctx.moveTo(x, y - h - 7 + bob); ctx.lineTo(x + w + 7, y + bob); ctx.lineTo(x, y + h + 7 + bob); ctx.lineTo(x - w - 7, y + bob); ctx.fill();
+  ctx.fillStyle = C.coin; ctx.beginPath(); ctx.moveTo(x, y - h + bob); ctx.lineTo(x + w, y + bob); ctx.lineTo(x, y + h + bob); ctx.lineTo(x - w, y + bob); ctx.fill();
+  ctx.fillStyle = C.coinLight; ctx.beginPath(); ctx.moveTo(x, y - h + 4 + bob); ctx.lineTo(x + w * 0.45, y + bob); ctx.lineTo(x, y + bob - 2); ctx.fill();
+}
+// The runner: an angular figure, feet toward the surface it runs on.
+function drawRunner(x, y, dirScale, phase, squash, airborne) {
+  ctx.save(); ctx.translate(x, y);
+  const sx = 1 + squash * 0.9, sy = (1 - squash) * dirScale;
+  ctx.scale(sx, sy);
+  const legA = airborne ? 0.5 : Math.sin(phase), legB = airborne ? -0.3 : -Math.sin(phase);
+  const lean = 4;
+  // back leg and arm (shaded, cooler)
+  ctx.strokeStyle = C.runnerShade; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(lean - 1, 2); ctx.lineTo(lean - 1 + legB * 9, 12); ctx.lineTo(legB * 13 - 2, 22); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(lean + 2, -11); ctx.lineTo(lean + 2 - legA * 9, -2); ctx.lineTo(lean + 6 - legA * 12, 2); ctx.stroke();
+  // torso: a forward-leaning wedge
+  ctx.fillStyle = C.runner;
+  ctx.beginPath(); ctx.moveTo(lean - 7, 4); ctx.lineTo(lean + 6, 4); ctx.lineTo(lean + 10, -14); ctx.lineTo(lean - 2, -16); ctx.closePath(); ctx.fill();
+  // head: angular helmet with a cyan visor
+  ctx.beginPath(); ctx.moveTo(lean + 1, -17); ctx.lineTo(lean + 12, -19); ctx.lineTo(lean + 13, -28); ctx.lineTo(lean + 5, -32); ctx.lineTo(lean - 1, -27); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = C.visor; ctx.beginPath(); ctx.moveTo(lean + 7, -27); ctx.lineTo(lean + 14, -27); ctx.lineTo(lean + 13, -23); ctx.lineTo(lean + 7, -23); ctx.closePath(); ctx.fill();
+  // front leg and arm
+  ctx.strokeStyle = C.runner; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(lean, 2); ctx.lineTo(lean + legA * 10 + 2, 12); ctx.lineTo(legA * 14 + 1, 22); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(lean + 3, -12); ctx.lineTo(lean + 3 + legA * 9, -3); ctx.lineTo(lean + 9 + legA * 11, -6); ctx.stroke();
+  ctx.restore();
+}
+function drawTrail(camOK = true) {
+  const tr = state.trail; if (tr.length < 2) return;
+  for (let i = 1; i < tr.length; i++) {
+    const k = i / tr.length;
+    ctx.strokeStyle = `rgba(63,224,255,${k * 0.55})`; ctx.lineWidth = 2 + k * 10;
+    ctx.beginPath(); ctx.moveTo(tr[i - 1].x - 10, tr[i - 1].y); ctx.lineTo(tr[i].x - 10, tr[i].y); ctx.stroke();
+  }
+}
+
+function drawWorld() {
+  ctx.setTransform(...baseTransform);
+  const camX = state.px + (state.x - state.px) * ALPHA - RUN_X;
+  const z = zoom();
+  let shx = 0, shy = 0;
+  if (state.dead && state.deadT < 0.35 && !REDUCED) { const k = (1 - state.deadT / 0.35) * tune.shake; shx = (fx() * 2 - 1) * k; shy = (fx() * 2 - 1) * k; }
+  clear('#03050d');
+  ctx.save();
+  ctx.translate(RUN_X + shx, MID + shy); ctx.scale(z, z); ctx.translate(-RUN_X, -MID);
+  background(camX);
+  ctx.translate(-camX, 0);
+  const vx0 = camX - RUN_X / z - 60, vx1 = camX + RUN_X + (W - RUN_X) / z + 60;
+  drawSurface('F', vx0, vx1); drawSurface('C', vx0, vx1);
+  drawWaves();
+  for (const it of state.items) {
+    if ((it.x + (it.w || 0)) < vx0 - 60 || it.x > vx1 + 60) continue;
+    if (it.k === 'spike') drawSpikes(it.x, it.w, it.s);
+    else if (it.k === 'blade') drawBlade(it.x, bladeY(it, state.t), state.t);
+    else if (it.k === 'coin' && !it.got) drawCoin(it.x, it.y, state.t);
+  }
+  // first-flip hint, taught on the first spike
+  if (scene === 'play' && state.flips === 0 && !state.dead) {
+    const first = state.items.find(it => it.k === 'spike' && it.s === 'F' && it.x > state.x);
+    if (first && first.x - state.x < state.speed * 1.6) {
+      const a = 0.6 + 0.4 * Math.sin(state.t * 10);
+      ctx.globalAlpha = a; glowText('ESPACE : basculer', first.x + 20, FLOOR - 90, 28, '#ffffff', '#3fe0ff'); ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,' + a + ')'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(first.x + 20, FLOOR - 70); ctx.lineTo(first.x + 20, CEIL + 60); ctx.moveTo(first.x + 8, CEIL + 76); ctx.lineTo(first.x + 20, CEIL + 60); ctx.lineTo(first.x + 32, CEIL + 76); ctx.stroke();
+    }
+  }
+  if (!state.dead) {
+    drawTrail();
+    const ry = state.py + (state.y - state.py) * ALPHA;
+    // the flip turns the body over across the corridor
+    const toward = state.dir === 1 ? 0 : Math.PI;
+    if (scene === 'play') state.angle += (toward - state.angle) * Math.min(1, STEP * 22);
+    const phase = (state.x / tune.stride) * Math.PI;
+    drawRunner(state.x, ry, Math.cos(state.angle), phase, state.squash, !state.grounded);
+  }
+  for (const s of state.sparks) {
+    ctx.fillStyle = s.c; ctx.globalAlpha = Math.min(1, s.life * 2);
+    ctx.beginPath(); ctx.moveTo(s.x, s.y - 4); ctx.lineTo(s.x + 3, s.y); ctx.lineTo(s.x, s.y + 4); ctx.lineTo(s.x - 3, s.y); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+  // the signature: the corridor flashes on each flip
+  if (state.flash > 0 && !REDUCED) { ctx.fillStyle = `rgba(140,230,255,${state.flash * 0.1})`; ctx.fillRect(0, 0, W, H); }
+  // vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.4, W / 2, H / 2, H * 0.95);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+}
+function coinIcon(x, y) {
+  ctx.fillStyle = C.coin; ctx.beginPath(); ctx.moveTo(x, y - 13); ctx.lineTo(x + 10, y); ctx.lineTo(x, y + 13); ctx.lineTo(x - 10, y); ctx.fill();
+  ctx.fillStyle = C.coinLight; ctx.beginPath(); ctx.moveTo(x, y - 9); ctx.lineTo(x + 4, y); ctx.lineTo(x, y - 2); ctx.fill();
+}
+function drawHUD() {
+  ctx.setTransform(...baseTransform);
+  ctx.fillStyle = 'rgba(3,5,16,0.55)'; ctx.fillRect(W / 2 - 130, 14, 260, 92);
+  glowText(`${Math.floor(state.dist)} m`, W / 2, 50, 44, '#e8fbff', '#3fe0ff');
+  text(`Record ${best.dist} m`, W / 2, 88, 20, '#8fb2cc', 'center', 700);
+  ctx.fillStyle = 'rgba(3,5,16,0.55)'; ctx.fillRect(W - 170, 22, 148, 48);
+  coinIcon(W - 140, 46); text(`${state.coins}`, W - 118, 47, 30, '#ffe7a0', 'left', 700);
+  ctx.fillStyle = 'rgba(3,5,16,0.55)'; ctx.fillRect(22, 22, 200, 48);
+  text(`Vitesse ${state.level + 1}`, 40, 47, 24, '#c8fbff', 'left', 700);
+  const f = (state.speed - tune.speed_start) / Math.max(1, tune.speed_max - tune.speed_start);
+  ctx.fillStyle = '#12224a'; ctx.fillRect(150, 40, 58, 12);
+  ctx.fillStyle = C.surf; ctx.fillRect(150, 40, 58 * Math.max(0.04, Math.min(1, f)), 12);
+  if (state.levelFlash > 0) {
+    ctx.globalAlpha = Math.min(1, state.levelFlash);
+    glowText('VITESSE +', W / 2, 146, 34, '#ffffff', '#3fe0ff');
+    ctx.globalAlpha = 1;
+  }
+  text('P : pause   M : son' + (muted ? ' (coupé)' : ''), 24, H - 24, 18, '#6f8fb0', 'left', 500);
+}
+function drawOver() {
+  ctx.setTransform(...baseTransform);
+  ctx.fillStyle = 'rgba(3,5,16,0.72)'; ctx.fillRect(0, 0, W, H);
+  const rec = state.newRecord;
+  glowText(state.gained, W / 2, 200, 60, rec ? '#fff6c8' : '#e8fbff', rec ? '#ffd24a' : '#3fe0ff');
+  const why = { pics: 'Touché par des pics', lame: 'Coupé par une lame', chute: 'Tombé dans le vide', bord: 'Percuté un bord' }[state.cause] || '';
+  text(why, W / 2, 262, 24, '#ff8fcf');
+  glowText(`${Math.floor(state.dist)} m`, W / 2, 340, 72, '#e8fbff', '#3fe0ff');
+  coinIcon(W / 2 - 92, 412); text(`${state.coins} pièces`, W / 2 - 72, 413, 26, '#ffe7a0', 'left', 700);
+  text(`Score ${state.score}`, W / 2 + 120, 413, 26, '#c8fbff', 'center', 700);
+  text(`Record ${best.dist} m   ·   Meilleur score ${best.score}`, W / 2, 462, 22, '#8fb2cc', 'center', 700);
+  const ready = state.overT > tune.restart_lock;
+  glowText('Espace, R ou Entrée pour relancer', W / 2, 525, 30, ready ? '#ffffff' : '#9fb4c8', ready ? '#3fe0ff' : '#1d2f4a');
+}
+function drawTitle() {
+  ctx.setTransform(...baseTransform);
+  clear('#03050d');
+  ctx.save();
+  const camX = state.x - RUN_X;
+  background(camX); ctx.translate(-camX, 0);
+  drawSurface('F', camX - 100, camX + W + 100); drawSurface('C', camX - 100, camX + W + 100);
+  drawRunner(state.x, FLOOR - HH, 1, (state.x / 40) * Math.PI, 0, false);
+  drawSpikes(state.x + 520, 90, 'F'); drawSpikes(state.x + 820, 90, 'C');
+  drawCoin(state.x + 640, CEIL + HH, state.t); drawCoin(state.x + 690, CEIL + HH, state.t); drawCoin(state.x + 740, CEIL + HH, state.t);
+  ctx.restore();
+  ctx.fillStyle = 'rgba(3,5,16,0.5)'; ctx.fillRect(0, 0, W, H);
+  glowText(TITLE, W / 2, 230, 92, '#e8fbff', '#3fe0ff', 'center', 800);
+  text('Bascule entre le sol et le plafond. Va le plus loin possible.', W / 2, 300, 24, '#b9d6ea');
+  CONTROLS.forEach((c, i) => text(c, W / 2, 372 + i * 38, 24, '#9fc6dd', 'center', 500));
+  if (best.dist > 0) text(`Record ${best.dist} m`, W / 2, 500, 24, '#ffe7a0');
+  const a = 0.65 + 0.35 * Math.sin(state.t * 4);
+  ctx.globalAlpha = a; glowText('Espace ou Entrée pour courir', W / 2, 600, 32, '#ffffff', '#3fe0ff'); ctx.globalAlpha = 1;
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  clear('#03050d');
+  const cells = ['Coureur', 'Pics au sol', 'Pics au plafond', 'Lame', 'Trou', 'Pièce'];
+  const cw = W / cells.length;
+  cells.forEach((name, i) => {
+    const cx = cw * i + cw / 2, top = 170, bot = 470;
+    ctx.fillStyle = '#081030'; ctx.fillRect(cw * i + 8, top, cw - 16, bot - top);
+    ctx.strokeStyle = 'rgba(63,224,255,0.35)'; ctx.lineWidth = 2;
+    const fy = 400, cy = 240;
+    if (name === 'Coureur') { line(cx - 70, fy, cx + 70, fy); drawRunner(cx, fy - HH, 1, 0.9, 0, false); }
+    if (name === 'Pics au sol') { line(cx - 70, fy, cx + 70, fy); drawSpikes(cx - 52, 104, 'F', fy); }
+    if (name === 'Pics au plafond') { line(cx - 70, cy, cx + 70, cy); drawSpikes(cx - 52, 104, 'C', cy); }
+    if (name === 'Lame') drawBlade(cx, 320, 0.3, false);
+    if (name === 'Trou') {
+      line(cx - 80, fy, cx - 30, fy); line(cx + 30, fy, cx + 80, fy);
+      ctx.fillStyle = '#000'; ctx.fillRect(cx - 30, fy, 60, 60);
+      for (const ex of [cx - 30, cx + 30]) { ctx.fillStyle = C.warn; ctx.beginPath(); ctx.moveTo(ex - 5, fy); ctx.lineTo(ex + 5, fy); ctx.lineTo(ex + 3, fy + 26); ctx.lineTo(ex - 3, fy + 26); ctx.fill(); }
+    }
+    if (name === 'Pièce') drawCoin(cx, 320, 0);
+    text(name, cx, 520, 24, '#e8fbff');
+  });
+  glowText('Figures de Gravity Run', W / 2, 90, 40, '#e8fbff', '#3fe0ff');
+  function line(a, y, b, y2 = y) { ctx.strokeStyle = C.surf; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(a, y); ctx.lineTo(b, y2); ctx.stroke(); }
+}
+
+// ---- Loop: fixed step, frame time clamped ---------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+// The way back to the catalogue: shown whenever the run is not going (title, pause, end).
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation()); // a click on it never starts or turns
+function drawFrame() { scenes[scene].draw(); back.hidden = scene === 'play' || scene === 'figures'; }
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

@@ -1,0 +1,696 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Un enfant de chaque âge comprend-il seul qu'un pot se pousse et ne se tire pas, et prend-il plaisir à anticiper ? -->
+<!-- Date: 2026-12-01 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Jardin à Pousser</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #8ce99a; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 16px; font: 800 18px 'Segoe UI', 'Trebuchet MS', Arial, sans-serif; color: #1a1a2e;
+    background: #fff; border: 4px solid #1a1a2e; border-radius: 12px; text-decoration: none;
+  }
+  #back:hover { background: #ffe066; }
+  #back:focus-visible { outline: 4px solid #ff8c1a; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="3"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script>
+'use strict';
+// Le Jardin à Pousser: push every flower pot onto a sun patch; undo is free and unlimited.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const TITLE = 'LE JARDIN À POUSSER';
+const CONTROLS = ['Flèches : avancer et pousser', 'Retour : défaire un pas', 'M : son'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 13;
+function fx() { // cosmetic randomness only (petals)
+  fxSeed = (fxSeed + 0x6D2B79F5) | 0;
+  let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = [];
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#1a1a2e';
+function text(s, x, y, size, c, align = 'center', weight = 800) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function bigText(s, x, y, size, fill, align = 'center') {
+  ctx.font = `900 ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(4, size / 6); ctx.strokeStyle = INK; ctx.strokeText(s, x, y);
+  ctx.fillStyle = fill; ctx.fillText(s, x, y);
+}
+function wrapText(s, x, y, maxW, size, c, lineH = size * 1.25) {
+  ctx.font = `700 ${size}px ${FONT}`;
+  const words = s.split(' '), lines = []; let line = '';
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  if (line) lines.push(line);
+  lines.forEach((l, i) => text(l, x, y + i * lineH, size, c, 'left', 700));
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function inked(fill, lw = 5) { ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.lineJoin = 'round'; ctx.stroke(); }
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+let click = null;
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('pointerdown', e => {
+  startAudio();
+  const r = canvas.getBoundingClientRect();
+  click = { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+});
+addEventListener('blur', () => down.clear());
+
+// ---- Audio and voice ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try {
+      const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+      const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+      out.connect(ac.destination); audio = { ac, out };
+    } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; if (m) hush(); }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'triangle', vol = 0.25, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function sweep(f0, f1, dur, type = 'sine', vol = 0.2) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+const sfx = {
+  step(alt) { tone(alt ? 520 : 440, 0.06, 'triangle', 0.12); },
+  push() { sweep(160, 120, 0.12, 'square', 0.08); tone(90, 0.1, 'sine', 0.25); },
+  bump() { sweep(200, 110, 0.12, 'sine', 0.15); },
+  bloom() { [784, 988, 1175].forEach((f, i) => tone(f, 0.3, 'sine', 0.16, i * 0.06)); },
+  undo() { sweep(600, 420, 0.1, 'triangle', 0.14); },
+  win() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.25, 'triangle', 0.17, i * 0.09)); },
+  tap() { tone(700, 0.06, 'triangle', 0.12); },
+};
+const synth = window.speechSynthesis;
+let frVoice = null;
+function pickVoice() { try { const vs = synth ? synth.getVoices() : []; frVoice = vs.find(v => /^fr(-|_)FR/i.test(v.lang)) || vs.find(v => /^fr/i.test(v.lang)) || null; } catch (e) {} }
+if (synth) { pickVoice(); try { synth.addEventListener('voiceschanged', pickVoice); } catch (e) {} }
+function say(s) {
+  events.push({ type: 'say', text: s });
+  if (!synth || muted || !tune.voice_on) return;
+  try {
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(s);
+    u.lang = 'fr-FR'; if (frVoice) u.voice = frVoice; u.rate = tune.voice_rate; u.pitch = tune.voice_pitch;
+    synth.speak(u);
+  } catch (e) {}
+}
+function hush() { try { if (synth) synth.cancel(); } catch (e) {} }
+
+// ---- Levels: hand-made, each proved winnable by a solver (evidence/levels-proof.txt) ----------
+// # hedge, . grass, P Lila, o pot, x sun, O pot on sun, + Lila on sun
+const AGES = {
+  petits: { name: 'Petits', sub: '3 à 5 ans', color: '#5ad65a' },
+  moyens: { name: 'Moyens', sub: '6 à 8 ans', color: '#ffb020' },
+  grands: { name: 'Grands', sub: '9 à 12 ans', color: '#b06bff' },
+};
+const AGE_KEYS = ['petits', 'moyens', 'grands'];
+const LEVELS = {
+  petits: [
+    { g: ['....', 'Po.x', '....', '....'], say: 'Pousse le pot jusqu\'au soleil !' },
+    { g: ['.P..', '.o..', '....', '.x..'], say: 'Cette fois, pousse le pot vers le bas.' },
+    { g: ['....', '.Po.', '....', 'x...'], say: 'Fais le tour du pot pour le pousser dans le bon sens.' },
+    { g: ['.....', '.....', '.oP..', '.....', '.x...'], say: 'Le soleil est en bas. Où dois-tu te mettre ?' },
+    { g: ['.....', '.#...', 'Po.#.', '.....', '...x.'], say: 'Attention aux haies !' },
+    { g: ['x....', '.....', '..o..', '.##..', '..P..'], say: 'Le soleil est dans le coin.' },
+    { g: ['#...x', '#.#..', '..o..', '.#...', 'P....'], say: 'Prends ton temps. Tu peux toujours revenir en arrière.' },
+    { g: ['.....', '.#o#.', '.....', '.#.#.', 'P...x'], say: 'Dernier niveau ! Le pot est entre deux haies.' },
+  ],
+  moyens: [
+    { g: ['......', '.o..x.', 'P.....', '......', '.o..x.', '......'], say: 'Deux pots, deux soleils ! Pousse chaque pot sur un soleil.' },
+    { g: ['......', '.P....', '.o..o.', '......', '.x..x.', '......'], say: 'Pousse les deux pots vers le bas.' },
+    { g: ['x.....', '......', '.o.o..', '..P...', '......', '.....x'], say: 'Un soleil dans chaque coin.' },
+    { g: ['..#...', '.o#.x.', '..#...', 'P.o...', '.....x', '......'], say: 'Une haie coupe le jardin.' },
+    { g: ['.x....', '.##o..', '...P..', '.o..#.', '....#x', '......'], say: 'Réfléchis avant de pousser dans un coin.' },
+    { g: ['x....x', '.#..#.', '..oo..', '.#..#.', '...P..', '......'], say: 'Les deux pots sont collés. Lequel d\'abord ?' },
+    { g: ['......', '.#o#x.', '......', '.#o#..', '.P...x', '......'], say: 'Les pots sont coincés entre les haies.' },
+    { g: ['x.#...', '..#.o.', '.o....', '..##..', 'P.....', '.....x'], say: 'Dernier niveau ! Un grand jardin à ranger.' },
+  ],
+  grands: [
+    { g: ['###....', '#x..o..', '#.##...', '#..o.x.', '#.P#...', '#......', '#######'], say: 'Deux pots dans un petit jardin.' },
+    { g: ['.......', '.#.....', '.o.x.o.', '...P...', '.....x.', '.......', '.......'], say: 'Choisis bien de quel côté pousser.' },
+    { g: ['.......', '.x.o...', '.......', '...P...', '.......', '.o...x.', '.......'], say: 'Les soleils sont loin de leurs pots.' },
+    { g: ['x.....x', '.......', '..o.o..', '...P...', '...o...', '.......', '...x...'], say: 'Trois pots, trois soleils !' },
+    { g: ['..#....', '.o#.ox.', '..#....', '.......', '##.##..', 'x...P..', '.......'], say: 'Un pot doit traverser tout le jardin.' },
+    { g: ['x#.....', '.#.##..', '.o..o..', '.##.#..', '.P..#.x', '..o.#..', '......x'], say: 'Couloirs étroits : attention aux coins pièges.' },
+    { g: ['.......', '.#.#.#.', '.o...o.', '...P...', '.#.o.#.', '.x...x.', '...x...'], say: 'Les haies forment un damier.' },
+    { g: ['...#...', '.x.#.x.', '.o...o.', '#..P..#', '.o.....', '...#.x.', '...#...'], say: 'Dernier niveau ! Le jardin du château.' },
+  ],
+};
+const DIRS = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
+const KEY_DIR = { ArrowUp: 'U', ArrowDown: 'D', ArrowLeft: 'L', ArrowRight: 'R', KeyW: 'U', KeyS: 'D', KeyA: 'L', KeyD: 'R' };
+const FLOWER = ['#f783ac', '#ff4d6d', '#b197fc'];
+
+// ---- Stars, kept between visits ------------------------------------------------------------
+let stars = { petits: [], moyens: [], grands: [] };
+try { stars = Object.assign(stars, JSON.parse(localStorage.getItem('jardin-a-pousser-stars') || '{}')); } catch (e) {}
+function saveStars() { try { localStorage.setItem('jardin-a-pousser-stars', JSON.stringify(stars)); } catch (e) {} }
+const starCount = a => (stars[a] || []).filter(Boolean).length;
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', age: 'petits', level: 0, map: null, lila: null, pots: [], history: [], queue: [],
+    phase: 'play', timer: 0, petals: [], stuckSaid: false, moves: 0 };
+}
+function loadLevel(age, i) {
+  state.age = age; state.level = i;
+  const g = LEVELS[age][i].g, rows = g.length, cols = g[0].length, walls = new Set(), suns = new Set(), pots = [];
+  let lila = [0, 0];
+  g.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch === '#') walls.add(c + ',' + r);
+    if ('xO+'.includes(ch)) suns.add(c + ',' + r);
+    if ('oO'.includes(ch)) pots.push({ c, r, x: c, y: r, bloom: 0, color: FLOWER[pots.length % 3] });
+    if ('P+'.includes(ch)) lila = [c, r];
+  }));
+  state.map = { rows, cols, walls, suns };
+  state.pots = pots; pots.forEach(p => { p.bloom = suns.has(p.c + ',' + p.r) ? 1 : 0; });
+  state.lila = { c: lila[0], r: lila[1], x: lila[0], y: lila[1], dir: 'D', anim: 0, fromX: lila[0], fromY: lila[1], squash: 0, alt: false };
+  state.history = []; state.queue = []; state.phase = 'play'; state.timer = 0; state.stuckSaid = false; state.moves = 0;
+  say(LEVELS[age][i].say);
+}
+const wallAt = (c, r) => c < 0 || r < 0 || c >= state.map.cols || r >= state.map.rows || state.map.walls.has(c + ',' + r);
+const potAt = (c, r) => state.pots.find(p => p.c === c && p.r === r);
+const onSun = p => state.map.suns.has(p.c + ',' + p.r);
+// A pot that is not on a sun with blocked sides on two neighbouring directions can never move to one.
+function stuck(p) {
+  if (onSun(p)) return false;
+  const u = wallAt(p.c, p.r - 1), d = wallAt(p.c, p.r + 1), l = wallAt(p.c - 1, p.r), r = wallAt(p.c + 1, p.r);
+  return (u || d) && (l || r);
+}
+
+// ---- Moves --------------------------------------------------------------------------------------
+function snapshot() { return { c: state.lila.c, r: state.lila.r, dir: state.lila.dir, pots: state.pots.map(p => [p.c, p.r]) }; }
+function tryMove(d) {
+  if (state.phase !== 'play') return;
+  const L = state.lila;
+  if (L.anim > 0) { if (state.queue.length < tune.queue) state.queue.push(d); return; }
+  const [dx, dy] = DIRS[d], tc = L.c + dx, tr = L.r + dy;
+  L.dir = d;
+  if (wallAt(tc, tr)) { L.squash = 0.3; sfx.bump(); return; }
+  const pot = potAt(tc, tr);
+  if (pot) {
+    const bc = tc + dx, br = tr + dy;
+    if (wallAt(bc, br) || potAt(bc, br)) { L.squash = 0.3; sfx.bump(); return; } // only one pot at a time, never through a hedge
+    state.history.push(snapshot());
+    pot.c = bc; pot.r = br; sfx.push();
+    if (onSun(pot)) { pot.bloom = 0.001; bloomFx(pot); }
+    else pot.bloom = 0;
+    events.push({ type: 'push', to: [bc, br] });
+  } else state.history.push(snapshot());
+  L.fromX = L.c; L.fromY = L.r; L.c = tc; L.r = tr; L.anim = tune.move_time; L.alt = !L.alt; sfx.step(L.alt);
+  state.moves++;
+  afterMove();
+}
+function afterMove() {
+  if (state.pots.every(onSun)) { state.phase = 'win'; state.timer = tune.win_delay; win(); return; }
+  const anyStuck = state.pots.some(stuck);
+  if (anyStuck && !state.stuckSaid && tune.stuck_say) { state.stuckSaid = true; say('Oups, ce pot est coincé dans un coin. Touche Retour !'); }
+  if (!anyStuck) state.stuckSaid = false;
+}
+function undo() {
+  if (state.phase !== 'play' || !state.history.length) return;
+  const s = state.history.pop(), L = state.lila;
+  L.fromX = L.x; L.fromY = L.y; L.c = s.c; L.r = s.r; L.dir = s.dir; L.anim = tune.move_time;
+  s.pots.forEach(([c, r], i) => { const p = state.pots[i]; p.c = c; p.r = r; p.bloom = onSun(p) ? 1 : 0; });
+  state.queue = []; sfx.undo(); events.push({ type: 'undo' });
+  afterMove();
+}
+function restart() { if (state.phase === 'play') { loadLevel(state.age, state.level); sfx.tap(); } }
+function bloomFx(p) {
+  sfx.bloom();
+  for (let i = 0; i < tune.petals; i++) { const a = fx() * Math.PI * 2, s = 1 + fx() * 2.5; state.petals.push({ x: p.c + 0.5, y: p.r + 0.5, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1.5, r: fx() * 6, c: p.color, life: 1 + fx() * 0.6 }); }
+}
+function win() {
+  if (!stars[state.age]) stars[state.age] = [];
+  stars[state.age][state.level] = true; saveStars(); state.score = starCount(state.age);
+  sfx.win();
+  say(state.level === 7 ? 'Bravo ! Tout ton jardin a fleuri !' : 'Bravo ! Toutes les fleurs sont ouvertes !');
+  events.push({ type: 'win', age: state.age, level: state.level + 1, moves: state.moves });
+}
+
+// ---- Layout -------------------------------------------------------------------------------------
+const GRID_BOX = { x: 40, y: 100, w: 600, h: 600 };
+function gridGeom() {
+  const m = state.map, cell = Math.floor(Math.min((GRID_BOX.w - 40) / m.cols, (GRID_BOX.h - 40) / m.rows));
+  return { cell, ox: GRID_BOX.x + (GRID_BOX.w - cell * m.cols) / 2, oy: GRID_BOX.y + (GRID_BOX.h - cell * m.rows) / 2 };
+}
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+function playButtons() {
+  const b = [{ id: 'ages', x: 40, y: 24, w: 150, h: 60, label: 'Âges', color: '#ffffff' }];
+  for (let i = 0; i < 8; i++) b.push({ id: 'lvl' + i, lvl: i, kind: 'lvl', x: 700 + i * 64 - 24, y: 30, w: 48, h: 48 });
+  const cx = 840, cy = 520, s = 92, g = 6;
+  b.push({ id: 'U', kind: 'arrow', d: 'U', x: cx - s / 2, y: cy - s / 2 - s - g, w: s, h: s });
+  b.push({ id: 'L', kind: 'arrow', d: 'L', x: cx - s / 2 - s - g, y: cy - s / 2, w: s, h: s });
+  b.push({ id: 'R', kind: 'arrow', d: 'R', x: cx + s / 2 + g, y: cy - s / 2, w: s, h: s });
+  b.push({ id: 'D', kind: 'arrow', d: 'D', x: cx - s / 2, y: cy + s / 2 + g, w: s, h: s });
+  b.push({ id: 'undo', x: 1010, y: 400, w: 230, h: 84, label: 'Retour', color: '#ffd43b', icon: 'undo' });
+  b.push({ id: 'restart', x: 1010, y: 498, w: 230, h: 76, label: 'Recommencer', color: '#ffa94d', icon: 'restart' });
+  b.push({ id: 'listen', x: 1010, y: 588, w: 230, h: 76, label: 'Écouter', color: '#4dabf7', icon: 'speaker' });
+  return b;
+}
+const titleCards = () => AGE_KEYS.map((a, i) => ({ id: a, x: 150 + i * 340, y: 360, w: 300, h: 210 }));
+function startAge(a) {
+  let i = 0; while (i < 8 && stars[a] && stars[a][i]) i++;
+  loadLevel(a, i >= 8 ? 0 : i); scene = 'play'; sfx.tap();
+  events.push({ type: 'age', age: a });
+}
+
+// ---- Scenes ------------------------------------------------------------------------------------
+function animate(dt) {
+  const L = state.lila; if (!L) return;
+  L.squash = Math.max(0, L.squash - dt * 2.5);
+  if (L.anim > 0) {
+    L.anim = Math.max(0, L.anim - dt); const k = 1 - L.anim / tune.move_time;
+    L.x = L.fromX + (L.c - L.fromX) * k; L.y = L.fromY + (L.r - L.fromY) * k;
+    if (L.anim === 0 && state.queue.length) tryMove(state.queue.shift());
+  } else { L.x = L.c; L.y = L.r; }
+  for (const p of state.pots) {
+    const sp = dt / Math.max(0.01, tune.move_time);
+    p.x += Math.sign(p.c - p.x) * Math.min(Math.abs(p.c - p.x), sp); p.y += Math.sign(p.r - p.y) * Math.min(Math.abs(p.r - p.y), sp);
+    if (p.bloom > 0 && p.bloom < 1) p.bloom = Math.min(1, p.bloom + dt * 2.5);
+  }
+  for (const q of state.petals) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 3 * dt; q.r += dt * 4; q.life -= dt; }
+  state.petals = state.petals.filter(q => q.life > 0);
+}
+const scenes = {
+  figures: { update(dt) { state.t += dt; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      if (click) {
+        const c = titleCards().find(c => inside(click, c));
+        if (c) startAge(c.id);
+        else if (inside(click, { x: 1100, y: 24, w: 150, h: 60 })) say('Choisis ton âge : Petits, Moyens ou Grands.');
+      }
+      if (pressed('Digit1') || pressed('Numpad1')) startAge('petits');
+      else if (pressed('Digit2') || pressed('Numpad2') || pressed('Enter')) startAge('moyens');
+      else if (pressed('Digit3') || pressed('Numpad3')) startAge('grands');
+    },
+    draw() { drawTitle(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      if (click) {
+        const b = playButtons().find(b => inside(click, b));
+        if (b) {
+          if (b.id === 'ages') { hush(); scene = 'title'; sfx.tap(); }
+          else if (b.kind === 'lvl') { if (state.phase === 'play' || state.phase === 'win') { loadLevel(state.age, b.lvl); sfx.tap(); } }
+          else if (b.kind === 'arrow') tryMove(b.d);
+          else if (b.id === 'undo') undo();
+          else if (b.id === 'restart') restart();
+          else if (b.id === 'listen') { say(LEVELS[state.age][state.level].say); sfx.tap(); }
+        } else if (state.phase === 'play') {
+          // a tap on a cell next to Lila steps that way
+          const { cell, ox, oy } = gridGeom(), c = Math.floor((click.x - ox) / cell), r = Math.floor((click.y - oy) / cell);
+          const dc = c - state.lila.c, dr = r - state.lila.r;
+          if (Math.abs(dc) + Math.abs(dr) === 1) tryMove(dc === 1 ? 'R' : dc === -1 ? 'L' : dr === 1 ? 'D' : 'U');
+        }
+      }
+      for (const k in KEY_DIR) if (pressed(k)) tryMove(KEY_DIR[k]);
+      if (pressed('Backspace') || pressed('KeyZ') || pressed('KeyU')) undo();
+      if (pressed('KeyR')) restart();
+      if (pressed('Escape')) { hush(); scene = 'title'; }
+      animate(dt);
+      if (state.phase === 'win') {
+        state.timer -= dt;
+        if (state.timer <= 0) {
+          if (state.level >= 7) { scene = 'results'; state.gained = `${AGES[state.age].name} : ${starCount(state.age)} étoiles sur 8`; }
+          else loadLevel(state.age, state.level + 1);
+        }
+      }
+    },
+    draw() { drawPlay(); },
+  },
+  results: {
+    update(dt) {
+      state.t += dt; animate(dt);
+      if (click) {
+        if (inside(click, { x: 330, y: 560, w: 280, h: 90 })) { loadLevel(state.age, 0); scene = 'play'; }
+        else if (inside(click, { x: 670, y: 560, w: 280, h: 90 })) { scene = 'title'; say('Choisis ton âge.'); }
+      }
+      if (pressed('Enter')) scene = 'title';
+    },
+    draw() { drawResults(); },
+  },
+};
+
+// ---- Drawing: a bright, cosy cartoon garden ------------------------------------------------------
+function drawLawn() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#74c0fc'); g.addColorStop(0.18, '#a5d8ff'); g.addColorStop(0.19, '#8ce99a'); g.addColorStop(1, '#69db7c');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // little grass tufts in the background
+  ctx.strokeStyle = 'rgba(43,138,62,0.45)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath();
+  for (let i = 0; i < 40; i++) { const x = (i * 137) % W, y = 150 + ((i * 89) % 560); ctx.moveTo(x, y); ctx.lineTo(x - 4, y - 10); ctx.moveTo(x + 6, y); ctx.lineTo(x + 8, y - 12); }
+  ctx.stroke();
+}
+function hedge(x, y, c) { // a round bush built from scallops
+  const cx = x + c / 2, cy = y + c / 2, r = c * 0.46, n = 9;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2, am = (a0 + a1) / 2;
+    const p0 = [cx + Math.cos(a0) * r * 0.86, cy + Math.sin(a0) * r * 0.86], pm = [cx + Math.cos(am) * r * 1.14, cy + Math.sin(am) * r * 1.14], p1 = [cx + Math.cos(a1) * r * 0.86, cy + Math.sin(a1) * r * 0.86];
+    if (i === 0) ctx.moveTo(...p0);
+    ctx.quadraticCurveTo(pm[0], pm[1], p1[0], p1[1]);
+  }
+  ctx.closePath(); inked('#2f9e44', Math.max(3, c * 0.05));
+  ctx.fillStyle = '#51cf66';
+  ctx.beginPath(); ctx.ellipse(cx - r * 0.25, cy - r * 0.3, r * 0.35, r * 0.22, -0.4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff6b6b';
+  for (const [dx, dy] of [[0.3, 0.1], [-0.35, 0.3], [0.05, 0.45]]) { ctx.beginPath(); ctx.arc(cx + dx * r, cy + dy * r, c * 0.035, 0, Math.PI * 2); ctx.fill(); } // berries
+}
+function sunPatch(x, y, c, t) {
+  const cx = x + c / 2, cy = y + c / 2, r = c * 0.36, pulse = 1 + Math.sin(t * 3 + x) * 0.05;
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.4);
+  ctx.beginPath();
+  for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12, rr = (i % 2 ? r * 0.78 : r) * pulse; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = 'rgba(255,212,59,0.85)'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(230,119,0,0.8)'; ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,249,219,0.9)'; ctx.beginPath(); ctx.ellipse(cx, cy, r * 0.42, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+}
+function flowerPot(cx, cy, c, bloom, color, grey, t) { // terracotta pot, a bud that opens into a flower
+  const w = c * 0.62, h = c * 0.44, top = cy + c * 0.02;
+  const pot = grey ? '#adb5bd' : '#e8590c', rim = grey ? '#ced4da' : '#ff922b';
+  // stem and bud or flower
+  const stemTop = top - c * 0.28 - bloom * c * 0.06;
+  ctx.strokeStyle = INK; ctx.lineWidth = Math.max(5, c * 0.07); ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx, stemTop); ctx.stroke();
+  ctx.strokeStyle = '#37b24d'; ctx.lineWidth = Math.max(2.5, c * 0.035); ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx, stemTop); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx + c * 0.09, top - c * 0.12, c * 0.1, c * 0.045, -0.5, 0, Math.PI * 2); inked('#51cf66', 2.5); // leaf
+  if (bloom > 0) {
+    const s = c * (0.12 + 0.12 * bloom), spin = t * 0.6;
+    for (let i = 0; i < 5; i++) {
+      const a = spin + i * Math.PI * 2 / 5;
+      ctx.beginPath(); ctx.ellipse(cx + Math.cos(a) * s * 0.9, stemTop + Math.sin(a) * s * 0.9, s * 0.62, s * 0.42, a, 0, Math.PI * 2);
+      inked(grey ? '#ced4da' : color, 3);
+    }
+    ctx.beginPath(); ctx.arc(cx, stemTop, s * 0.45, 0, Math.PI * 2); inked('#ffd43b', 3);
+  } else {
+    ctx.beginPath(); ctx.moveTo(cx, stemTop - c * 0.12); ctx.quadraticCurveTo(cx + c * 0.1, stemTop, cx, stemTop + c * 0.03); ctx.quadraticCurveTo(cx - c * 0.1, stemTop, cx, stemTop - c * 0.12);
+    inked(grey ? '#ced4da' : color, 3);
+  }
+  // the pot
+  ctx.beginPath(); ctx.moveTo(cx - w / 2, top); ctx.lineTo(cx + w / 2, top); ctx.lineTo(cx + w * 0.36, top + h); ctx.lineTo(cx - w * 0.36, top + h); ctx.closePath();
+  inked(pot, Math.max(3, c * 0.05));
+  rrect(cx - w * 0.56, top - c * 0.06, w * 1.12, c * 0.12, c * 0.04); inked(rim, Math.max(3, c * 0.05));
+  ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fillRect(cx - w * 0.3, top + c * 0.08, w * 0.1, h * 0.6);
+}
+function bee(cx, cy, s, t, seed) { // a small striped bee circling a flower
+  const a = t * 2.2 + seed, x = cx + Math.cos(a) * s * 0.55, y = cy + Math.sin(a) * s * 0.3 - s * 0.35;
+  ctx.save(); ctx.translate(x, y); ctx.scale(Math.cos(a) > 0 ? -1 : 1, 1);
+  const flap = Math.sin(t * 40) * 0.3;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(-s * 0.02, -s * 0.12, s * 0.09, s * 0.06, -0.6 + flap, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(s * 0.06, -s * 0.12, s * 0.09, s * 0.06, 0.6 - flap, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0, 0, s * 0.13, s * 0.09, 0, 0, Math.PI * 2); inked('#ffd43b', 2.5);
+  ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-s * 0.03, -s * 0.08); ctx.lineTo(-s * 0.03, s * 0.08); ctx.moveTo(s * 0.04, -s * 0.08); ctx.lineTo(s * 0.04, s * 0.08); ctx.stroke();
+  ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(-s * 0.1, -s * 0.02, s * 0.018, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+// Lila the rabbit gardener: white, straw hat, blue overalls; she hops each step.
+function lila(cx, cy, c, dir, hop, squash, t, happy = false) {
+  ctx.save(); ctx.translate(cx, cy - hop * c); ctx.scale(1 + squash * 0.3, 1 - squash * 0.3);
+  const s = c / 100, lean = { L: -0.12, R: 0.12, U: 0, D: 0 }[dir] || 0;
+  ctx.rotate(lean);
+  ctx.fillStyle = 'rgba(26,26,46,0.2)'; ctx.beginPath(); ctx.ellipse(0, 40 * s + hop * c, 28 * s, 7 * s, 0, 0, Math.PI * 2); ctx.fill();
+  // ears behind the hat
+  for (const e of [-1, 1]) {
+    ctx.save(); ctx.translate(e * 12 * s, -30 * s); ctx.rotate(e * (0.25 + Math.sin(t * 3 + e) * 0.06));
+    ctx.beginPath(); ctx.ellipse(0, -22 * s, 8 * s, 22 * s, 0, 0, Math.PI * 2); inked('#ffffff', 3.5);
+    ctx.fillStyle = '#ffc9de'; ctx.beginPath(); ctx.ellipse(0, -20 * s, 4 * s, 15 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  // body in overalls
+  rrect(-20 * s, 4 * s, 40 * s, 34 * s, 14 * s); inked('#4dabf7', 3.5);
+  ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-12 * s, 4 * s); ctx.lineTo(-10 * s, -4 * s); ctx.moveTo(12 * s, 4 * s); ctx.lineTo(10 * s, -4 * s); ctx.stroke();
+  rrect(-8 * s, 14 * s, 16 * s, 10 * s, 3 * s); inked('#339af0', 2.5);
+  // feet
+  for (const e of [-1, 1]) { ctx.beginPath(); ctx.ellipse(e * 11 * s, 38 * s, 9 * s, 5 * s, 0, 0, Math.PI * 2); inked('#ffffff', 3); }
+  // head
+  ctx.beginPath(); ctx.ellipse(0, -14 * s, 24 * s, 21 * s, 0, 0, Math.PI * 2); inked('#ffffff', 3.5);
+  const ex = { L: -3, R: 3, U: 0, D: 0 }[dir] * s, ey = { U: -2, D: 1, L: 0, R: 0 }[dir] * s;
+  ctx.fillStyle = INK; ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  for (const e of [-1, 1]) {
+    if (happy) { ctx.beginPath(); ctx.arc(e * 9 * s, -15 * s, 4 * s, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.ellipse(e * 9 * s + ex, -15 * s + ey, 3.2 * s, 4.4 * s, 0, 0, Math.PI * 2); ctx.fill(); }
+  }
+  ctx.fillStyle = '#ff8fab'; ctx.beginPath(); ctx.moveTo(-3 * s, -8 * s); ctx.lineTo(3 * s, -8 * s); ctx.lineTo(0, -5 * s); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.arc(-3 * s, -4 * s, 3 * s, 0.1, Math.PI - 0.3); ctx.stroke(); ctx.beginPath(); ctx.arc(3 * s, -4 * s, 3 * s, 0.3, Math.PI - 0.1); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,143,171,0.55)'; for (const e of [-1, 1]) { ctx.beginPath(); ctx.ellipse(e * 15 * s, -8 * s, 4 * s, 2.5 * s, 0, 0, Math.PI * 2); ctx.fill(); }
+  // straw hat
+  ctx.beginPath(); ctx.ellipse(0, -30 * s, 30 * s, 7 * s, 0, 0, Math.PI * 2); inked('#ffe066', 3.5);
+  ctx.beginPath(); ctx.moveTo(-15 * s, -31 * s); ctx.quadraticCurveTo(-14 * s, -46 * s, 0, -46 * s); ctx.quadraticCurveTo(14 * s, -46 * s, 15 * s, -31 * s); ctx.closePath(); inked('#ffe066', 3.5);
+  ctx.fillStyle = '#ff6b6b'; ctx.fillRect(-15 * s, -35 * s, 30 * s, 4 * s);
+  ctx.restore();
+}
+function drawGrid() {
+  const m = state.map, { cell, ox, oy } = gridGeom();
+  rrect(ox - 16, oy - 16, cell * m.cols + 32, cell * m.rows + 32, 24); inked('#a9702a', 6); // a wooden border
+  for (let r = 0; r < m.rows; r++) for (let c = 0; c < m.cols; c++) { ctx.fillStyle = (r + c) % 2 ? '#b2f2bb' : '#8ce99a'; ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell); }
+  ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.strokeRect(ox, oy, m.cols * cell, m.rows * cell);
+  for (const k of m.suns) { const [c, r] = k.split(',').map(Number); sunPatch(ox + c * cell, oy + r * cell, cell, state.t); }
+  for (const k of m.walls) { const [c, r] = k.split(',').map(Number); hedge(ox + c * cell, oy + r * cell, cell); }
+  // draw pots and Lila row by row, so the lower one overlaps the upper
+  const things = state.pots.map(p => ({ y: p.y, draw: () => flowerPot(ox + p.x * cell + cell / 2, oy + p.y * cell + cell / 2, cell, p.bloom, p.color, stuck(p), state.t) }));
+  const L = state.lila, hopK = L.anim > 0 ? Math.sin(Math.PI * (1 - L.anim / tune.move_time)) : 0;
+  things.push({ y: L.y + 0.01, draw: () => lila(ox + L.x * cell + cell / 2, oy + L.y * cell + cell / 2, cell * 0.95, L.dir, hopK * tune.hop, L.squash, state.t, state.phase === 'win') });
+  things.sort((a, b) => a.y - b.y).forEach(t => t.draw());
+  state.pots.forEach((p, i) => { if (p.bloom >= 1) bee(ox + p.x * cell + cell / 2, oy + p.y * cell + cell / 2, cell, state.t, i * 2.1); });
+  for (const q of state.petals) {
+    ctx.save(); ctx.translate(ox + q.x * cell, oy + q.y * cell); ctx.rotate(q.r); ctx.globalAlpha = Math.min(1, q.life * 1.5);
+    ctx.beginPath(); ctx.ellipse(0, 0, 8, 4.5, 0, 0, Math.PI * 2); inked(q.c, 2); ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  // a stuck pot: a gentle bubble pointing to Retour
+  const st = state.pots.find(stuck);
+  if (st && state.phase === 'play') {
+    const bx = ox + st.x * cell + cell / 2, by = oy + st.y * cell - cell * 0.25;
+    rrect(bx - 72, by - 56, 144, 44, 16); inked('#ffffff', 4);
+    ctx.beginPath(); ctx.moveTo(bx - 10, by - 13); ctx.lineTo(bx, by); ctx.lineTo(bx + 10, by - 13); ctx.closePath(); ctx.fillStyle = '#fff'; ctx.fill();
+    text('Retour ?', bx, by - 34, 22, INK, 'center', 900);
+  }
+}
+function drawArrow(cx, cy, s, d) {
+  const ang = { R: 0, D: Math.PI / 2, L: Math.PI, U: -Math.PI / 2 }[d];
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang); ctx.beginPath();
+  ctx.moveTo(-s * 0.42, -s * 0.13); ctx.lineTo(s * 0.05, -s * 0.13); ctx.lineTo(s * 0.05, -s * 0.34); ctx.lineTo(s * 0.44, 0); ctx.lineTo(s * 0.05, s * 0.34); ctx.lineTo(s * 0.05, s * 0.13); ctx.lineTo(-s * 0.42, s * 0.13); ctx.closePath();
+  inked('#ffffff', Math.max(3, s * 0.07)); ctx.restore();
+}
+function icon(kind, cx, cy, s) {
+  ctx.save(); ctx.translate(cx, cy); ctx.lineWidth = 4; ctx.strokeStyle = INK; ctx.fillStyle = '#fff'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (kind === 'speaker') {
+    ctx.beginPath(); ctx.moveTo(-s * 0.5, -s * 0.18); ctx.lineTo(-s * 0.22, -s * 0.18); ctx.lineTo(s * 0.08, -s * 0.45); ctx.lineTo(s * 0.08, s * 0.45); ctx.lineTo(-s * 0.22, s * 0.18); ctx.lineTo(-s * 0.5, s * 0.18); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(s * 0.12, 0, s * 0.28, -0.8, 0.8); ctx.stroke(); ctx.beginPath(); ctx.arc(s * 0.12, 0, s * 0.48, -0.8, 0.8); ctx.stroke();
+  } else if (kind === 'undo') {
+    ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(-s * 0.2, -s * 0.2); ctx.lineTo(s * 0.2, -s * 0.2); ctx.quadraticCurveTo(s * 0.48, -s * 0.2, s * 0.48, s * 0.1); ctx.quadraticCurveTo(s * 0.48, s * 0.38, s * 0.15, s * 0.38); ctx.stroke();
+    ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-s * 0.5, -s * 0.2); ctx.lineTo(-s * 0.15, -s * 0.48); ctx.lineTo(-s * 0.15, s * 0.08); ctx.closePath(); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
+  } else if (kind === 'restart') {
+    ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(0, 0, s * 0.34, -Math.PI * 0.9, Math.PI * 0.6); ctx.stroke();
+    ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, s * 0.34, -Math.PI * 0.9, Math.PI * 0.6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-s * 0.5, -s * 0.36); ctx.lineTo(-s * 0.32, -s * 0.02); ctx.lineTo(-s * 0.08, -s * 0.3); ctx.closePath(); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
+  }
+  ctx.restore();
+}
+function star(x, y, r, fill) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.48 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); inked(fill, 3.5);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawLawn();
+  drawGrid();
+  // instruction card
+  rrect(690, 110, 550, 150, 22); inked('#ffffff', 5);
+  wrapText(LEVELS[state.age][state.level].say, 714, 148, 500, 22, INK);
+  const left = state.pots.filter(p => !onSun(p)).length;
+  text(state.phase === 'win' ? 'Toutes les fleurs sont ouvertes !' : left === 1 ? 'Encore 1 pot à mettre au soleil' : `Encore ${left} pots à mettre au soleil`, 714, 232, 20, '#2b8a3e', 'left', 900);
+  for (const b of playButtons()) {
+    if (b.kind === 'lvl') {
+      const got = stars[state.age] && stars[state.age][b.lvl];
+      if (b.lvl === state.level) { rrect(b.x - 4, b.y - 4, b.w + 8, b.h + 8, 14); inked('#ffffff', 4); }
+      star(b.x + b.w / 2, b.y + b.h / 2, 21, got ? '#ffd43b' : '#e9ecef');
+      text(String(b.lvl + 1), b.x + b.w / 2, b.y + b.h / 2 + 2, 14, INK, 'center', 900);
+    } else if (b.kind === 'arrow') {
+      rrect(b.x, b.y, b.w, b.h, 20); inked(state.phase === 'play' ? '#69db7c' : '#ced4da', 5); drawArrow(b.x + b.w / 2, b.y + b.h / 2, b.w * 0.78, b.d);
+    } else if (b.id === 'ages') {
+      rrect(b.x, b.y, b.w, b.h, 16); inked('#ffffff', 5);
+      ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(b.x + 34, b.y + 18); ctx.lineTo(b.x + 22, b.y + 30); ctx.lineTo(b.x + 34, b.y + 42); ctx.stroke();
+      text('Âges', b.x + 85, b.y + 31, 22, INK, 'center', 900);
+    } else {
+      const glow = b.id === 'undo' && state.pots.some(stuck) && state.phase === 'play';
+      if (glow) { rrect(b.x - 8, b.y - 8, b.w + 16, b.h + 16, 22); ctx.fillStyle = `rgba(255,212,59,${0.45 + 0.35 * Math.sin(state.t * 6)})`; ctx.fill(); }
+      rrect(b.x, b.y, b.w, b.h, 16); inked(b.color, 5); icon(b.icon, b.x + 40, b.y + b.h / 2, 40);
+      text(b.label, b.x + 76 + (b.w - 76) / 2, b.y + b.h / 2 + 1, b.label.length > 8 ? 20 : 24, INK, 'center', 900);
+    }
+  }
+  bigText(`${AGES[state.age].name} · ${state.level + 1}`, 212, 54, 30, '#ffffff', 'left');
+}
+function drawTitle() {
+  ctx.setTransform(...baseTransform);
+  drawLawn();
+  bigText('LE JARDIN', W / 2, 92, 76, '#ffd43b');
+  bigText('À POUSSER', W / 2, 170, 64, '#ffffff');
+  lila(1080, 250, 130, 'L', Math.abs(Math.sin(state.t * 3)) * 0.1, 0, state.t, true);
+  // a watering can in her paws, water drops falling on the pots
+  ctx.save(); ctx.translate(990, 250); ctx.rotate(-0.4);
+  rrect(-34, -18, 52, 36, 10); inked('#4dabf7', 4); ctx.beginPath(); ctx.moveTo(-34, -6); ctx.lineTo(-66, -26); ctx.lineTo(-62, -32); ctx.lineTo(-30, -14); ctx.closePath(); inked('#4dabf7', 4);
+  ctx.restore();
+  for (let i = 0; i < 3; i++) { const k = (state.t * 1.4 + i / 3) % 1; ctx.beginPath(); ctx.ellipse(918 - i * 10, 232 + k * 70, 4, 7, 0, 0, Math.PI * 2); inked('#a5d8ff', 2); }
+  flowerPot(880, 300, 110, 1, FLOWER[0], false, state.t); flowerPot(200, 290, 110, 1, FLOWER[1], false, state.t); flowerPot(300, 300, 90, 0, FLOWER[2], false, state.t);
+  bee(200, 290, 110, state.t, 0);
+  titleCards().forEach((c, i) => {
+    const a = AGES[c.id], lift = Math.sin(state.t * 2 + i) * 4;
+    rrect(c.x, c.y + lift, c.w, c.h, 28); inked(a.color, 6);
+    bigText(a.name, c.x + c.w / 2, c.y + lift + 56, 50, '#ffffff');
+    text(a.sub, c.x + c.w / 2, c.y + lift + 108, 26, INK, 'center', 900);
+    star(c.x + c.w / 2 - 50, c.y + lift + 160, 22, '#ffd43b');
+    text(`${starCount(c.id)} / 8`, c.x + c.w / 2 + 20, c.y + lift + 162, 30, INK, 'center', 900);
+    text(String(i + 1), c.x + 26, c.y + lift + 26, 18, 'rgba(26,26,46,0.55)', 'center', 900);
+  });
+  rrect(1100, 24, 150, 60, 16); inked('#4dabf7', 5); icon('speaker', 1130, 54, 32); text('Écouter', 1195, 55, 20, INK, 'center', 900);
+  rrect(W / 2 - 300, 610, 600, 62, 20); inked('rgba(255,255,255,0.95)', 4);
+  text('Choisis ton âge pour commencer', W / 2, 641, 28, INK, 'center', 900);
+  text('Clavier : 1, 2, 3 · M : son', W / 2, 700, 18, INK, 'center', 800);
+}
+function drawResults() {
+  ctx.setTransform(...baseTransform);
+  drawLawn();
+  bigText('BRAVO !', W / 2, 120, 96, '#ffd43b');
+  lila(W / 2, 290, 170, 'D', Math.abs(Math.sin(state.t * 4)) * 0.15, 0, state.t, true);
+  for (let i = 0; i < 6; i++) flowerPot(150 + i * 196 - (i > 2 ? -10 : 0), 440 + (i % 2) * 16, 70, 1, FLOWER[i % 3], false, state.t);
+  for (let i = 0; i < 8; i++) star(W / 2 - 280 + i * 80, 210, 26, stars[state.age][i] ? '#ffd43b' : '#e9ecef');
+  bigText(state.gained, W / 2, 520, 30, '#ffffff');
+  rrect(330, 560, 280, 90, 22); inked('#5ad65a', 6); text('Rejouer', 470, 606, 32, INK, 'center', 900);
+  rrect(670, 560, 280, 90, 22); inked('#ffb020', 6); text("Changer d'âge", 810, 606, 30, INK, 'center', 900);
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawLawn();
+  bigText('Figures du Jardin à Pousser', W / 2, 80, 44, '#ffd43b');
+  const cells = ['Lila', 'Pot', 'Pot fleuri', 'Pot coincé', 'Haie', 'Soleil'];
+  const cw = W / cells.length;
+  cells.forEach((name, i) => {
+    const cx = cw * i + cw / 2, cy = 330, c = 140;
+    rrect(cw * i + 10, 170, cw - 20, 320, 20); inked('#ffffff', 4);
+    if (i === 0) lila(cx, cy, c, 'D', 0, 0, 1);
+    if (i === 1) flowerPot(cx, cy + 20, c, 0, FLOWER[0], false, 0);
+    if (i === 2) { flowerPot(cx, cy + 20, c, 1, FLOWER[1], false, 0); bee(cx, cy + 20, c, 0.8, 0); }
+    if (i === 3) flowerPot(cx, cy + 20, c, 0, FLOWER[2], true, 0);
+    if (i === 4) hedge(cx - c / 2, cy - c / 2, c);
+    if (i === 5) sunPatch(cx - c / 2, cy - c / 2, c, 0.5);
+    text(name, cx, 530, 24, INK, 'center', 900);
+  });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear(); click = null;
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 14, 16, INK, 'right', 800); }
+  back.hidden = scene !== 'title' && scene !== 'results';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+if (scene === 'play') loadLevel(params.get('age') || 'moyens', Number(params.get('level') || 1) - 1);
+last = clock.now();
+say('Choisis ton âge.');
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

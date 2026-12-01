@@ -1,0 +1,594 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Un enfant de chaque âge retient-il la suite, et a-t-il envie de découvrir l'animal suivant ? -->
+<!-- Date: 2026-12-01 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mémo-Constellations</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1450; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 16px; font: 800 18px 'Segoe UI', 'Trebuchet MS', Arial, sans-serif; color: #1a1a2e;
+    background: #fff; border: 4px solid #1a1a2e; border-radius: 12px; text-decoration: none;
+  }
+  #back:hover { background: #ffe066; }
+  #back:focus-visible { outline: 4px solid #ff8c1a; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="3"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script>
+'use strict';
+// Mémo-Constellations: the sky plays a melody of stars; play it back and they draw an animal.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const TITLE = 'MÉMO-CONSTELLATIONS';
+const CONTROLS = ['Touche les étoiles dans le même ordre', 'Clavier : 1 à 6, R = réécouter', 'M : son'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 5;
+function fx() { // cosmetic randomness only (background twinkles)
+  fxSeed = (fxSeed + 0x6D2B79F5) | 0;
+  let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = [];
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#1a1a2e';
+function text(s, x, y, size, c, align = 'center', weight = 800) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function bigText(s, x, y, size, fill, align = 'center') {
+  ctx.font = `900 ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(4, size / 6); ctx.strokeStyle = INK; ctx.strokeText(s, x, y);
+  ctx.fillStyle = fill; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function inked(fill, lw = 5) { ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = lw; ctx.strokeStyle = INK; ctx.lineJoin = 'round'; ctx.stroke(); }
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+let click = null;
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('pointerdown', e => {
+  startAudio();
+  const r = canvas.getBoundingClientRect();
+  click = { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+});
+addEventListener('blur', () => down.clear());
+
+// ---- Audio and voice ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try {
+      const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+      const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+      out.connect(ac.destination); audio = { ac, out };
+    } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; if (m) hush(); }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'triangle', vol = 0.25, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.015); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+const NOTES = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5]; // do ré mi sol la do: always in tune together
+const sfx = {
+  note(i) { tone(NOTES[i], 0.7, 'triangle', 0.26); tone(NOTES[i] * 2, 0.35, 'sine', 0.06); },
+  soft() { tone(330, 0.25, 'sine', 0.15); tone(294, 0.35, 'sine', 0.12, 0.18); },
+  win() { [0, 2, 3, 5].forEach((n, i) => tone(NOTES[n], 0.4, 'triangle', 0.2, i * 0.12)); tone(NOTES[5] * 1.5, 0.8, 'sine', 0.1, 0.5); },
+  tap() { tone(700, 0.06, 'triangle', 0.12); },
+};
+const synth = window.speechSynthesis;
+let frVoice = null;
+function pickVoice() { try { const vs = synth ? synth.getVoices() : []; frVoice = vs.find(v => /^fr(-|_)FR/i.test(v.lang)) || vs.find(v => /^fr/i.test(v.lang)) || null; } catch (e) {} }
+if (synth) { pickVoice(); try { synth.addEventListener('voiceschanged', pickVoice); } catch (e) {} }
+function say(s) {
+  events.push({ type: 'say', text: s });
+  if (!synth || muted || !tune.voice_on) return;
+  try {
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(s);
+    u.lang = 'fr-FR'; if (frVoice) u.voice = frVoice; u.rate = tune.voice_rate; u.pitch = tune.voice_pitch;
+    synth.speak(u);
+  } catch (e) {}
+}
+function hush() { try { if (synth) synth.cancel(); } catch (e) {} }
+
+// ---- Content: the ages, the animals ----------------------------------------------------------
+const AGES = {
+  petits: { name: 'Petits', sub: '3 à 5 ans', color: '#5ad65a', n: 3, lens: [2, 3, 3, 3, 4, 4, 5, 5], reverse: false },
+  moyens: { name: 'Moyens', sub: '6 à 8 ans', color: '#ffb020', n: 5, lens: [3, 3, 4, 4, 5, 5, 6, 7], reverse: false },
+  grands: { name: 'Grands', sub: '9 à 12 ans', color: '#b06bff', n: 6, lens: [3, 3, 4, 4, 5, 5, 6, 6], reverse: true },
+};
+const AGE_KEYS = ['petits', 'moyens', 'grands'];
+// Points 0-5 are the stars to touch (spread apart); 6+ are small stars that only join the drawing.
+const ANIMALS = [
+  { name: 'le Poisson', p: [[0.15, 0.5], [0.4, 0.2], [0.65, 0.5], [0.4, 0.82], [0.9, 0.2], [0.9, 0.8], [0.27, 0.42]], l: [[0, 1], [1, 2], [2, 3], [3, 0], [2, 4], [4, 5], [5, 2]] },
+  { name: "l'Oiseau", p: [[0.1, 0.42], [0.3, 0.3], [0.5, 0.58], [0.58, 0.1], [0.88, 0.62], [0.44, 0.9], [0.2, 0.32]], l: [[0, 6], [6, 1], [1, 2], [1, 3], [3, 2], [2, 4], [2, 5]] },
+  { name: 'le Chat', p: [[0.28, 0.1], [0.6, 0.1], [0.74, 0.48], [0.45, 0.8], [0.14, 0.48], [0.9, 0.86], [0.36, 0.3], [0.52, 0.3]], l: [[4, 0], [0, 6], [6, 7], [7, 1], [1, 2], [2, 3], [3, 4], [3, 5]] },
+  { name: 'la Baleine', p: [[0.08, 0.58], [0.34, 0.32], [0.7, 0.4], [0.6, 0.8], [0.93, 0.18], [0.3, 0.06], [0.22, 0.52]], l: [[0, 1], [1, 2], [2, 3], [3, 0], [2, 4], [1, 5]] },
+  { name: 'le Serpent', p: [[0.06, 0.72], [0.24, 0.28], [0.42, 0.74], [0.6, 0.28], [0.78, 0.74], [0.95, 0.34], [0.98, 0.5]], l: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]] },
+  { name: 'le Lapin', p: [[0.34, 0.06], [0.56, 0.06], [0.64, 0.44], [0.28, 0.44], [0.74, 0.86], [0.2, 0.86], [0.46, 0.5]], l: [[0, 3], [1, 2], [3, 6], [6, 2], [3, 5], [5, 4], [4, 2]] },
+  { name: 'la Tortue', p: [[0.08, 0.6], [0.3, 0.28], [0.62, 0.22], [0.88, 0.6], [0.66, 0.88], [0.3, 0.88], [0.46, 0.5]], l: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [1, 6], [6, 2]] },
+  { name: 'le Dragon', p: [[0.08, 0.28], [0.3, 0.52], [0.5, 0.12], [0.62, 0.6], [0.94, 0.32], [0.46, 0.9], [0.18, 0.4], [0.8, 0.5]], l: [[0, 6], [6, 1], [1, 3], [1, 2], [2, 3], [3, 7], [7, 4], [3, 5]] },
+];
+const STAR_COLORS = ['#ff4d6d', '#ffd43b', '#51cf66', '#4dabf7', '#f783ac', '#ff922b'];
+const SKY = { x: 110, y: 130, w: 1060, h: 450 };
+
+// ---- The album, kept between visits ----------------------------------------------------------
+let album = { petits: [], moyens: [], grands: [] };
+try { album = Object.assign(album, JSON.parse(localStorage.getItem('memo-constellations-album') || '{}')); } catch (e) {}
+function saveAlbum() { try { localStorage.setItem('memo-constellations-album', JSON.stringify(album)); } catch (e) {} }
+const found = a => (album[a] || []).filter(Boolean).length;
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+const TWINKLES = Array.from({ length: 90 }, () => ({ x: fx() * W, y: fx() * H, r: 1 + fx() * 2.4, ph: fx() * 6 }));
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', age: 'petits', level: 0, seq: [], input: 0, phase: 'intro', timer: 0,
+    showI: 0, lit: {}, bounce: {}, oopsStar: -1, drawT: 0, sparks: [] };
+}
+const animal = () => ANIMALS[state.level];
+function starPos(i, a = animal()) { const [u, v] = a.p[i]; return [SKY.x + u * SKY.w, SKY.y + v * SKY.h]; }
+const starR = () => tune['star_' + state.age];
+function expected() { const A = AGES[state.age]; return A.reverse ? state.seq[state.seq.length - 1 - state.input] : state.seq[state.input]; }
+
+function loadLevel(age, i) {
+  state.age = age; state.level = i;
+  // a new melody each time, from the seeded rng, never the same star twice in a row
+  seed = (Number(params.get('seed')) || CONFIG.seed) + i * 31 + AGE_KEYS.indexOf(age) * 101;
+  const A = AGES[age], seq = [];
+  for (let k = 0; k < A.lens[i]; k++) { let s; do { s = Math.floor(rng() * A.n); } while (k && s === seq[k - 1]); seq.push(s); }
+  state.seq = seq; state.input = 0; state.phase = 'intro'; state.timer = tune.intro_time; state.lit = {}; state.bounce = {};
+  state.oopsStar = -1; state.drawT = 0;
+  const words = A.reverse ? "Écoute bien, puis touche les étoiles à l'envers : de la dernière à la première !"
+    : i === 0 ? 'Écoute les étoiles, puis touche-les dans le même ordre !' : `Une nouvelle mélodie de ${seq.length} étoiles. Écoute bien !`;
+  state.instruction = words;
+  say(words);
+}
+function lightStar(i, dur) { state.lit[i] = dur; state.bounce[i] = 1; sfx.note(i); }
+function replay() { if (state.phase === 'input' || state.phase === 'intro') { state.input = 0; state.phase = 'intro'; state.timer = 0.5; sfx.tap(); } }
+
+function touch(i) {
+  if (state.phase !== 'input' || i >= AGES[state.age].n) return;
+  lightStar(i, tune.press_glow);
+  if (i === expected()) {
+    state.input++;
+    if (state.input >= state.seq.length) {
+      state.phase = 'win'; state.timer = tune.win_delay; state.drawT = 0;
+      if (!album[state.age]) album[state.age] = [];
+      album[state.age][state.level] = true; saveAlbum(); state.score = found(state.age);
+      sfx.win();
+      say(`Bravo ! Tu as trouvé ${animal().name} !`);
+      events.push({ type: 'win', age: state.age, level: state.level + 1 });
+    }
+  } else {
+    // no failure: show which star it was, then the sky plays the melody again
+    state.phase = 'oops'; state.timer = tune.oops_time; state.oopsStar = expected(); sfx.soft();
+    say('Presque ! C\'était celle-ci. Écoute encore.');
+    events.push({ type: 'oops' });
+  }
+}
+
+// ---- Layout -----------------------------------------------------------------------------------
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const titleCards = () => AGE_KEYS.map((a, i) => ({ id: a, x: 150 + i * 340, y: 330, w: 300, h: 220 }));
+const playButtons = () => [
+  { id: 'ages', x: 40, y: 24, w: 150, h: 60, label: 'Âges', color: '#ffffff' },
+  { id: 'replay', x: 400, y: 640, w: 230, h: 64, label: 'Réécouter', color: '#ffd43b', icon: 'replay' },
+  { id: 'listen', x: 650, y: 640, w: 230, h: 64, label: 'Consigne', color: '#4dabf7', icon: 'speaker' },
+  ...Array.from({ length: 8 }, (_, i) => ({ id: 'lvl' + i, x: 700 + i * 64 - 24, y: 30, w: 48, h: 48, lvl: i, kind: 'lvl' })),
+];
+
+function startAge(a) {
+  let i = 0; while (i < 8 && album[a] && album[a][i]) i++;
+  loadLevel(a, i >= 8 ? 0 : i); scene = 'play'; sfx.tap();
+  events.push({ type: 'age', age: a });
+}
+
+// ---- Scenes ------------------------------------------------------------------------------------
+function tickFx(dt) {
+  state.t += dt;
+  for (const k in state.lit) { state.lit[k] -= dt; if (state.lit[k] <= 0) delete state.lit[k]; }
+  for (const k in state.bounce) { state.bounce[k] -= dt * 3; if (state.bounce[k] <= 0) delete state.bounce[k]; }
+}
+const scenes = {
+  figures: { update(dt) { tickFx(dt); }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      tickFx(dt);
+      if (click) {
+        const c = titleCards().find(c => inside(click, c));
+        if (c) startAge(c.id);
+        else if (inside(click, { x: W / 2 - 150, y: 590, w: 300, h: 70 })) { scene = 'album'; sfx.tap(); }
+        else if (inside(click, { x: 1100, y: 24, w: 150, h: 60 })) say('Choisis ton âge : Petits, Moyens ou Grands.');
+      }
+      if (pressed('Digit1') || pressed('Numpad1')) startAge('petits');
+      else if (pressed('Digit2') || pressed('Numpad2') || pressed('Enter')) startAge('moyens');
+      else if (pressed('Digit3') || pressed('Numpad3')) startAge('grands');
+      else if (pressed('KeyA')) scene = 'album';
+    },
+    draw() { drawTitle(); },
+  },
+  play: {
+    update(dt) {
+      tickFx(dt);
+      if (click) {
+        const b = playButtons().find(b => inside(click, b));
+        if (b) {
+          if (b.id === 'ages') { hush(); scene = 'title'; sfx.tap(); }
+          else if (b.id === 'replay') replay();
+          else if (b.id === 'listen') { say(state.instruction); sfx.tap(); }
+          else if (b.kind === 'lvl' && state.phase !== 'show') { loadLevel(state.age, b.lvl); sfx.tap(); }
+        } else {
+          const r = starR();
+          for (let i = 0; i < AGES[state.age].n; i++) { const [x, y] = starPos(i); if ((click.x - x) ** 2 + (click.y - y) ** 2 < (r * 1.15) ** 2) { touch(i); break; } }
+          if (state.phase === 'win' && state.timer < tune.win_delay - tune.draw_time) state.timer = 0; // a tap moves on
+        }
+      }
+      for (let i = 0; i < 6; i++) if (pressed('Digit' + (i + 1)) || pressed('Numpad' + (i + 1))) touch(i);
+      if (pressed('KeyR')) replay();
+      if (pressed('Escape')) { hush(); scene = 'title'; }
+      if (state.phase === 'intro') {
+        state.timer -= dt;
+        if (state.timer <= 0) { state.phase = 'show'; state.showI = 0; state.timer = 0.2; }
+      } else if (state.phase === 'show') {
+        state.timer -= dt;
+        if (state.timer <= 0) {
+          if (state.showI < state.seq.length) { lightStar(state.seq[state.showI], tune.show_on); state.showI++; state.timer = tune.show_on + tune.show_gap; }
+          else { state.phase = 'input'; state.input = 0; }
+        }
+      } else if (state.phase === 'oops') {
+        state.timer -= dt;
+        if (state.timer <= 0) { state.oopsStar = -1; state.phase = 'intro'; state.timer = 0.3; state.input = 0; }
+      } else if (state.phase === 'win') {
+        state.drawT += dt; state.timer -= dt;
+        if (state.timer <= 0) {
+          if (state.level >= 7) { scene = 'results'; state.gained = `${AGES[state.age].name} : ${found(state.age)} constellations sur 8`; say('Bravo ! Tu as rempli tout ton ciel !'); }
+          else loadLevel(state.age, state.level + 1);
+        }
+      }
+    },
+    draw() { drawPlay(); },
+  },
+  album: {
+    update(dt) {
+      tickFx(dt);
+      if (click && inside(click, { x: 40, y: 24, w: 150, h: 60 })) { scene = 'title'; sfx.tap(); }
+      if (pressed('Escape') || pressed('Enter')) scene = 'title';
+    },
+    draw() { drawAlbum(); },
+  },
+  results: {
+    update(dt) {
+      tickFx(dt);
+      if (click) {
+        if (inside(click, { x: 330, y: 600, w: 280, h: 84 })) { loadLevel(state.age, 0); scene = 'play'; }
+        else if (inside(click, { x: 670, y: 600, w: 280, h: 84 })) { scene = 'title'; }
+      }
+      if (pressed('Enter')) scene = 'title';
+    },
+    draw() { drawResults(); },
+  },
+};
+
+// ---- Drawing: a bright cartoon night ---------------------------------------------------------
+function drawNight() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#1b1450'); g.addColorStop(0.6, '#3b1f8f'); g.addColorStop(1, '#6a3fc9');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  for (const s of TWINKLES) {
+    const a = 0.45 + 0.45 * Math.sin(state.t * 2 + s.ph);
+    ctx.fillStyle = `rgba(255,244,200,${a})`; ctx.beginPath();
+    ctx.moveTo(s.x, s.y - s.r * 2); ctx.lineTo(s.x + s.r * 0.6, s.y); ctx.lineTo(s.x, s.y + s.r * 2); ctx.lineTo(s.x - s.r * 0.6, s.y); ctx.closePath(); ctx.fill();
+  }
+  // rolling hills at the bottom
+  ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(0, 650);
+  ctx.bezierCurveTo(200, 600, 380, 690, 640, 650); ctx.bezierCurveTo(880, 610, 1080, 690, W, 640); ctx.lineTo(W, H); ctx.closePath();
+  inked('#2b8a3e', 5);
+}
+function drawMoon(x, y, r) { // a smiling crescent moon
+  ctx.save(); ctx.translate(x, y);
+  ctx.beginPath(); ctx.arc(0, 0, r, Math.PI * 0.35, Math.PI * 1.65, false); ctx.arc(r * 0.38, -r * 0.05, r * 0.82, Math.PI * 1.55, Math.PI * 0.45, true); ctx.closePath();
+  inked('#ffe066', 5);
+  ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(-r * 0.55, -r * 0.2, r * 0.1, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke(); // sleepy eye
+  ctx.beginPath(); ctx.arc(-r * 0.55, r * 0.25, r * 0.14, 0.2, Math.PI - 0.6); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,107,149,0.6)'; ctx.beginPath(); ctx.ellipse(-r * 0.7, r * 0.05, r * 0.08, r * 0.05, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+// A puffy star with rounded points and a face: asleep, awake (lit), or worried-gentle (oops).
+function puffyStar(x, y, r, color, mood, rot = 0, scale = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(scale, scale);
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const a0 = -Math.PI / 2 + i * Math.PI * 2 / 5, a1 = a0 + Math.PI / 5, a2 = a0 + Math.PI * 2 / 5;
+    const tip = [Math.cos(a0) * r, Math.sin(a0) * r], inner = [Math.cos(a1) * r * 0.55, Math.sin(a1) * r * 0.55];
+    if (i === 0) ctx.moveTo(Math.cos(a0 - 0.12) * r * 0.9, Math.sin(a0 - 0.12) * r * 0.9);
+    ctx.quadraticCurveTo(tip[0] * 1.08, tip[1] * 1.08, Math.cos(a0 + 0.12) * r * 0.9, Math.sin(a0 + 0.12) * r * 0.9);
+    ctx.quadraticCurveTo(inner[0] * 0.92, inner[1] * 0.92, Math.cos(a2 - 0.12) * r * 0.9, Math.sin(a2 - 0.12) * r * 0.9);
+  }
+  ctx.closePath(); inked(color, Math.max(3, r * 0.08));
+  ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.ellipse(-r * 0.2, -r * 0.32, r * 0.12, r * 0.07, -0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.rotate(-rot);
+  ctx.strokeStyle = INK; ctx.fillStyle = INK; ctx.lineWidth = Math.max(2.5, r * 0.06); ctx.lineCap = 'round';
+  const ex = r * 0.2, ey = -r * 0.02;
+  if (mood === 'awake') {
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * ex, ey, r * 0.07, r * 0.1, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.beginPath(); ctx.arc(0, ey + r * 0.14, r * 0.12, 0.15, Math.PI - 0.15); ctx.fill();
+  } else if (mood === 'hint') {
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * ex, ey, r * 0.06, r * 0.08, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.beginPath(); ctx.ellipse(0, ey + r * 0.2, r * 0.06, r * 0.05, 0, 0, Math.PI * 2); ctx.stroke();
+  } else {
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * ex, ey, r * 0.08, 0.2, Math.PI - 0.2); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(0, ey + r * 0.14, r * 0.07, 0.3, Math.PI - 0.3); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,107,149,0.55)';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * r * 0.36, ey + r * 0.12, r * 0.07, r * 0.045, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+function smallStar(x, y, r, c = '#fff4c8') {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); inked(c, 3);
+}
+// The constellation: golden lines drawn segment by segment, a soft animal body behind them.
+function drawConstellation(a, k, ox = 0, oy = 0, sc = 1, pos = null, thin = 1) {
+  const P = i => pos ? pos(i) : starPos(i, a);
+  const n = a.l.length, shown = k * n;
+  ctx.save(); ctx.translate(ox, oy); ctx.scale(sc, sc);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // the animal's body glow, fading in after the lines
+  const body = Math.max(0, Math.min(1, (k - 0.6) / 0.4));
+  if (body > 0) {
+    ctx.strokeStyle = `rgba(255,224,102,${0.22 * body})`; ctx.lineWidth = 70 * thin;
+    ctx.beginPath(); for (const [i, j] of a.l) { ctx.moveTo(...P(i)); ctx.lineTo(...P(j)); } ctx.stroke();
+  }
+  for (let s = 0; s < n; s++) {
+    const part = Math.max(0, Math.min(1, shown - s)); if (!part) continue;
+    const [i, j] = a.l[s], [x0, y0] = P(i), [x1, y1] = P(j), x = x0 + (x1 - x0) * part, y = y0 + (y1 - y0) * part;
+    ctx.strokeStyle = INK; ctx.lineWidth = Math.max(5, 12 * thin); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x, y); ctx.stroke();
+    ctx.strokeStyle = '#ffd43b'; ctx.lineWidth = Math.max(2.5, 6 * thin); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x, y); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawIcon(kind, cx, cy, s) {
+  ctx.save(); ctx.translate(cx, cy); ctx.lineWidth = 4; ctx.strokeStyle = INK; ctx.fillStyle = '#fff'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (kind === 'speaker') {
+    ctx.beginPath(); ctx.moveTo(-s * 0.5, -s * 0.18); ctx.lineTo(-s * 0.22, -s * 0.18); ctx.lineTo(s * 0.08, -s * 0.45); ctx.lineTo(s * 0.08, s * 0.45); ctx.lineTo(-s * 0.22, s * 0.18); ctx.lineTo(-s * 0.5, s * 0.18); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(s * 0.12, 0, s * 0.28, -0.8, 0.8); ctx.stroke(); ctx.beginPath(); ctx.arc(s * 0.12, 0, s * 0.48, -0.8, 0.8); ctx.stroke();
+  } else if (kind === 'replay') {
+    ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(0, 0, s * 0.34, -Math.PI * 0.9, Math.PI * 0.6); ctx.stroke();
+    ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, s * 0.34, -Math.PI * 0.9, Math.PI * 0.6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-s * 0.5, -s * 0.36); ctx.lineTo(-s * 0.32, -s * 0.02); ctx.lineTo(-s * 0.08, -s * 0.3); ctx.closePath(); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
+  } else if (kind === 'book') {
+    ctx.beginPath(); ctx.moveTo(0, -s * 0.3); ctx.quadraticCurveTo(-s * 0.3, -s * 0.42, -s * 0.55, -s * 0.3); ctx.lineTo(-s * 0.55, s * 0.36); ctx.quadraticCurveTo(-s * 0.3, s * 0.24, 0, s * 0.36); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -s * 0.3); ctx.quadraticCurveTo(s * 0.3, -s * 0.42, s * 0.55, -s * 0.3); ctx.lineTo(s * 0.55, s * 0.36); ctx.quadraticCurveTo(s * 0.3, s * 0.24, 0, s * 0.36); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+function button(b) {
+  if (b.kind === 'lvl') {
+    const got = album[state.age] && album[state.age][b.lvl], cur = b.lvl === state.level;
+    if (cur) { rrect(b.x - 4, b.y - 4, b.w + 8, b.h + 8, 14); inked('#ffffff', 4); }
+    smallStar(b.x + b.w / 2, b.y + b.h / 2, 21, got ? '#ffd43b' : '#d0bfff');
+    text(String(b.lvl + 1), b.x + b.w / 2, b.y + b.h / 2 + 2, 14, INK, 'center', 900);
+    return;
+  }
+  const dim = b.id === 'replay' && state.phase !== 'input';
+  rrect(b.x, b.y, b.w, b.h, 16); inked(dim ? '#ced4da' : b.color, 5);
+  if (b.icon) { drawIcon(b.icon, b.x + 38, b.y + b.h / 2, 38); text(b.label, b.x + 70 + (b.w - 70) / 2, b.y + b.h / 2 + 1, 22, INK, 'center', 900); }
+  else {
+    ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(b.x + 34, b.y + 18); ctx.lineTo(b.x + 22, b.y + 30); ctx.lineTo(b.x + 34, b.y + 42); ctx.stroke();
+    text(b.label, b.x + b.w / 2 + 10, b.y + b.h / 2 + 1, 22, INK, 'center', 900);
+  }
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawNight();
+  drawMoon(1218, 596, 42);
+  const A = AGES[state.age], a = animal(), r = starR();
+  // the small stars that only join the drawing
+  for (let i = A.n; i < a.p.length; i++) { const [x, y] = starPos(i); smallStar(x, y, 12, '#fff4c8'); }
+  if (state.phase === 'win') drawConstellation(a, Math.min(1, state.drawT / tune.draw_time));
+  for (let i = 0; i < A.n; i++) {
+    const [x, y] = starPos(i), lit = state.lit[i] > 0, b = state.bounce[i] || 0;
+    const hint = state.phase === 'oops' && state.oopsStar === i, hintOn = hint; // the right star glows softly and pulses
+    const sc = 1 + (lit ? 0.18 : 0) + Math.sin(b * Math.PI) * 0.12 + (hintOn ? 0.08 + Math.sin(state.t * 7) * 0.07 : 0);
+    if (lit || hintOn) { // a glow behind a singing star
+      const g = ctx.createRadialGradient(x, y, r * 0.4, x, y, r * 1.9);
+      g.addColorStop(0, STAR_COLORS[i] + 'cc'); g.addColorStop(1, STAR_COLORS[i] + '00');
+      ctx.fillStyle = g; ctx.fillRect(x - r * 2, y - r * 2, r * 4, r * 4);
+    }
+    const awake = lit || state.phase === 'win';
+    const col = awake || hintOn || state.phase === 'input' ? STAR_COLORS[i] : mute(STAR_COLORS[i]);
+    puffyStar(x, y - Math.sin(b * Math.PI) * 14 + Math.sin(state.t * 1.6 + i) * 3, r, col, hint ? 'hint' : awake ? 'awake' : 'asleep', Math.sin(state.t + i) * 0.06, sc);
+    if (A.n > 3 || state.age !== 'petits') text(String(i + 1), x, y + r + 20, 18, 'rgba(255,255,255,0.75)', 'center', 900);
+  }
+  // the banner: what to do now
+  const msg = { intro: 'Écoute bien…', show: 'Écoute bien…', input: A.reverse ? 'À toi ! À l\'envers' : 'À toi !', oops: 'Presque ! Écoute encore', win: `Bravo ! ${cap(a.name)}` }[state.phase];
+  rrect(W / 2 - 230, 90, 460, 54, 18); inked(state.phase === 'win' ? '#ffd43b' : '#ffffff', 4);
+  text(msg, W / 2, 118, 28, INK, 'center', 900);
+  if (state.phase === 'input') { // how far into the melody
+    for (let k = 0; k < state.seq.length; k++) { const x = W / 2 - (state.seq.length - 1) * 14 + k * 28; smallStar(x, 166, 9, k < state.input ? '#ffd43b' : '#9775fa'); }
+  }
+  for (const b of playButtons()) button(b);
+  bigText(`${A.name} · ${state.level + 1}`, 212, 54, 30, '#ffffff', 'left');
+}
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+function mute(hex) { // a sleeping star: the same colour, softer
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, m = c => Math.round(c * 0.55 + 150 * 0.45);
+  return `rgb(${m(r)},${m(g)},${m(b)})`;
+}
+function drawTitle() {
+  ctx.setTransform(...baseTransform);
+  drawNight();
+  drawMoon(1060, 190, 60);
+  bigText('MÉMO', W / 2, 92, 76, '#ffd43b');
+  bigText('CONSTELLATIONS', W / 2, 170, 64, '#ffffff');
+  for (let i = 0; i < 3; i++) puffyStar(W / 2 - 120 + i * 120, 262 + Math.sin(state.t * 3 + i) * 8, 36, STAR_COLORS[i], Math.sin(state.t * 2 + i * 2) > 0.6 ? 'awake' : 'asleep', 0, 1);
+  titleCards().forEach((c, i) => {
+    const a = AGES[c.id], lift = Math.sin(state.t * 2 + i) * 4;
+    rrect(c.x, c.y + lift, c.w, c.h, 28); inked(a.color, 6);
+    bigText(a.name, c.x + c.w / 2, c.y + lift + 58, 50, '#ffffff');
+    text(a.sub, c.x + c.w / 2, c.y + lift + 110, 26, INK, 'center', 900);
+    smallStar(c.x + c.w / 2 - 50, c.y + lift + 166, 22, '#ffd43b');
+    text(`${found(c.id)} / 8`, c.x + c.w / 2 + 20, c.y + lift + 168, 30, INK, 'center', 900);
+    text(String(i + 1), c.x + 26, c.y + lift + 26, 18, 'rgba(26,26,46,0.55)', 'center', 900);
+  });
+  rrect(W / 2 - 150, 590, 300, 70, 20); inked('#f783ac', 5); drawIcon('book', W / 2 - 90, 625, 46); text('Album du ciel', W / 2 + 30, 626, 26, INK, 'center', 900);
+  rrect(1100, 24, 150, 60, 16); inked('#4dabf7', 5); drawIcon('speaker', 1130, 54, 32); text('Écouter', 1195, 55, 20, INK, 'center', 900);
+  text('Clavier : 1, 2, 3 · A : album · M : son', W / 2, 692, 18, '#ffffff', 'center', 800);
+}
+function miniConstellation(a, cx, cy, w, h, got) {
+  const pos = i => [cx - w / 2 + a.p[i][0] * w, cy - h / 2 + a.p[i][1] * h];
+  if (got) drawConstellation(a, 1, 0, 0, 1, pos, 0.35);
+  for (let i = 0; i < a.p.length; i++) { const [x, y] = pos(i); smallStar(x, y, got ? 8 : 6, got ? '#fff4c8' : '#9775fa'); }
+}
+function drawAlbum() {
+  ctx.setTransform(...baseTransform);
+  drawNight();
+  bigText('Album du ciel', W / 2, 60, 52, '#ffd43b');
+  rrect(40, 24, 150, 60, 16); inked('#ffffff', 5);
+  ctx.lineWidth = 5; ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(74, 42); ctx.lineTo(62, 54); ctx.lineTo(74, 66); ctx.stroke(); text('Retour', 125, 55, 22, INK, 'center', 900);
+  AGE_KEYS.forEach((age, r) => {
+    const y = 160 + r * 180;
+    bigText(AGES[age].name, 50, y, 30, AGES[age].color, 'left');
+    ANIMALS.forEach((a, i) => {
+      const x = 70 + i * 145, got = album[age] && album[age][i];
+      rrect(x, y + 22, 130, 120, 16); inked(got ? '#2b1f6b' : '#241a5a', 4);
+      miniConstellation(a, x + 65, y + 72, 100, 70, got);
+      text(got ? cap(a.name) : 'à trouver', x + 65, y + 128, 15, got ? '#ffe066' : '#b197fc', 'center', 800);
+    });
+  });
+}
+function drawResults() {
+  ctx.setTransform(...baseTransform);
+  drawNight();
+  drawMoon(1120, 120, 50);
+  bigText('BRAVO !', W / 2, 80, 90, '#ffd43b');
+  text(state.gained, W / 2, 150, 28, '#ffffff', 'center', 900);
+  ANIMALS.forEach((a, i) => {
+    const x = 130 + (i % 4) * 255, y = 250 + Math.floor(i / 4) * 170;
+    rrect(x - 110, y - 70, 220, 150, 18); inked('#2b1f6b', 4);
+    miniConstellation(a, x, y - 8, 170, 100, album[state.age] && album[state.age][i]);
+    text(cap(a.name), x, y + 62, 18, '#ffe066', 'center', 900);
+  });
+  rrect(330, 600, 280, 84, 22); inked('#5ad65a', 6); text('Rejouer', 470, 643, 32, INK, 'center', 900);
+  rrect(670, 600, 280, 84, 22); inked('#ffb020', 6); text("Changer d'âge", 810, 643, 30, INK, 'center', 900);
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawNight();
+  bigText('Figures de Mémo-Constellations', W / 2, 70, 44, '#ffd43b');
+  const cells = ['Étoile endormie', 'Étoile qui chante', 'Étoile indice', 'Petite étoile', 'Lune', 'Constellation'];
+  const cw = W / cells.length;
+  cells.forEach((name, i) => {
+    const cx = cw * i + cw / 2, cy = 320;
+    rrect(cw * i + 10, 170, cw - 20, 310, 20); inked('#2b1f6b', 4);
+    if (i === 0) puffyStar(cx, cy, 64, mute(STAR_COLORS[0]), 'asleep');
+    if (i === 1) puffyStar(cx, cy, 64, STAR_COLORS[3], 'awake', 0, 1.15);
+    if (i === 2) puffyStar(cx, cy, 64, STAR_COLORS[1], 'hint');
+    if (i === 3) smallStar(cx, cy, 26);
+    if (i === 4) drawMoon(cx + 10, cy, 64);
+    if (i === 5) miniConstellation(ANIMALS[0], cx, cy, 160, 160, true);
+    text(name, cx, 520, 20, '#ffffff', 'center', 900);
+  });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear(); click = null;
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 18, 16, '#ffffff', 'right', 800); }
+  back.hidden = scene !== 'title' && scene !== 'results';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+if (scene === 'play') loadLevel(params.get('age') || 'moyens', Number(params.get('level') || 1) - 1);
+last = clock.now();
+say('Choisis ton âge.');
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>
