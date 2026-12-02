@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: an engraved ace of hearts over a bordeaux back, on green felt -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#235c41"/>
+  <rect x="8" y="10" width="30" height="42" rx="3" fill="#6e1f2b" stroke="#f2e8d4" stroke-width="2" transform="rotate(-10 23 31)"/>
+  <rect x="24" y="12" width="30" height="42" rx="3" fill="#fbf6ea" stroke="#5a4630" stroke-width="1.2" transform="rotate(8 39 33)"/>
+  <path d="M40 44 C30 37 32 28 40 32 C48 28 50 37 40 44 Z" fill="#a8322a" transform="rotate(8 39 33)"/>
+  <text x="29" y="22" font-family="Georgia, serif" font-weight="700" font-size="9" fill="#a8322a" transform="rotate(8 39 33)">A</text>
+</svg>

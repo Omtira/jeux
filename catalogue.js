@@ -239,4 +239,16 @@ window.CATALOGUE = [
     etoilesCle: 'fanorona-stars',
     etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
   },
+  {
+    titre: 'La Patience',
+    dossier: 'la-patience',
+    image: 'img/la-patience.png',
+    pitch: 'La patience de toujours, sur feutre vert avec des cartes gravées à l\'ancienne : 420 donnes toutes prouvées gagnables, une donne du jour, un retour illimité et un indice.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Jeu de cartes', 'Patience', 'Donne du jour'],
+    ajoute: '2026-12-02',
+    rubrique: 'Salon de cartes',
+    etoilesCle: 'la-patience-stars',
+    etoilesMot: ['donne gagnée', 'donnes gagnées'],
+  },
 ];

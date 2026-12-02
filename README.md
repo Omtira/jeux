@@ -1,6 +1,6 @@
 # Jeux
 
-20 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges et 6 jeux de plateau du monde, à deux ou contre l'ordinateur.
+21 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur et 1 jeu de cartes.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -51,6 +51,14 @@ Des jeux de plateau traditionnels venus de différents pays, à jouer à deux su
 | <img src="img/awale.png" width="160" alt=""> | [L'Awalé](https://omtira.github.io/jeux/awale/) | Le grand jeu de semis d'Afrique de l'Ouest : sème tes graines une à une autour des 12 trous, et quand ta dernière graine fait 2 ou 3 chez l'autre, ramasse-les. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
 | <img src="img/dames.png" width="160" alt=""> | [Les Dames](https://omtira.github.io/jeux/dames/) | Le jeu de dames international sur 100 cases : la prise est obligatoire, la plus longue rafle aussi, et la dame vole sur toute la diagonale. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
 | <img src="img/fanorona.png" width="160" alt=""> | [Le Fanorona](https://omtira.github.io/jeux/fanorona/) | Le grand jeu de Madagascar : en approchant ou en t'éloignant d'une pierre de l'autre, tu prends toute sa file, puis tu enchaînes en zigzag. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
+
+## Salon de cartes
+
+Des jeux de cartes pour adultes, sur un feutre vert avec des cartes gravées à l'ancienne. Pour les patiences, chaque donne a été prouvée gagnable par un solveur avant d'entrer dans le jeu, avec un retour illimité et un indice.
+
+| | Jeu | Le principe | Commandes |
+|---|---|---|---|
+| <img src="img/la-patience.png" width="160" alt=""> | [La Patience](https://omtira.github.io/jeux/la-patience/) | La patience de toujours, sur feutre vert avec des cartes gravées à l'ancienne : 420 donnes toutes prouvées gagnables, une donne du jour, un retour illimité et un indice. | Souris, doigt ou clavier · adultes |
 
 ## Bon à savoir
 
