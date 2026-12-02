@@ -1,0 +1,37 @@
+# Jeux
+
+8 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade et 6 jeux de réflexion pour les enfants.
+
+**Jouer : https://omtira.github.io/jeux/**
+
+## Arcade
+
+Des jeux de réflexes : une seule touche, et ça va de plus en plus vite.
+
+| | Jeu | Le principe | Commandes |
+|---|---|---|---|
+| <img src="img/gravity-run.png" width="160" alt=""> | [Gravity Run](https://omtira.github.io/jeux/gravity-run/) | Bascule entre le sol et le plafond d'un couloir néon pour éviter pics, trous et lames, de plus en plus vite. | Espace, clic ou toucher |
+| <img src="img/tunnel-quatre-faces.png" width="160" alt=""> | [Tunnel Quatre Faces](https://omtira.github.io/jeux/tunnel-quatre-faces/) | Fonce dans un tube carré néon : chaque appui tourne la gravité d'un quart de tour vers le mur suivant, pour esquiver pics et trous. | Espace, clic ou toucher |
+
+## Jeux de réflexion
+
+Pour les enfants de 3 à 12 ans. Chaque jeu a trois niveaux d'âge (Petits 3-5 ans, Moyens 6-8 ans, Grands 9-12 ans) avec huit niveaux chacun. Les consignes sont lues à voix haute en français, et une erreur n'est jamais punie : on réessaie.
+
+| | Jeu | Le principe | Commandes |
+|---|---|---|---|
+| <img src="img/robot-codeur.png" width="160" alt=""> | [Robot Codeur](https://omtira.github.io/jeux/robot-codeur/) | Guide un petit robot jusqu'à son étoile en lui écrivant un programme de flèches. Trois niveaux : Petits, Moyens, Grands. | Souris, doigt ou clavier · 3 à 12 ans |
+| <img src="img/memo-constellations.png" width="160" alt=""> | [Mémo-Constellations](https://omtira.github.io/jeux/memo-constellations/) | Le ciel joue une mélodie d'étoiles : rejoue-la, et les étoiles dessinent un animal. Trois niveaux : Petits, Moyens, Grands. | Souris, doigt ou clavier · 3 à 12 ans |
+| <img src="img/balance-du-marche.png" width="160" alt=""> | [La Balance du Marché](https://omtira.github.io/jeux/balance-du-marche/) | Aide Pico le hérisson à équilibrer sa balance : compter des pommes, additionner des poids, deviner un sac mystère. | Souris, doigt ou clavier · 3 à 12 ans |
+| <img src="img/jardin-a-pousser.png" width="160" alt=""> | [Le Jardin à Pousser](https://omtira.github.io/jeux/jardin-a-pousser/) | Aide Lila la lapine à pousser chaque pot jusqu'au soleil pour faire éclore les fleurs. Retour illimité. | Flèches, doigt ou souris · 3 à 12 ans |
+| <img src="img/mots-en-fusee.png" width="160" alt=""> | [Mots en Fusée](https://omtira.github.io/jeux/mots-en-fusee/) | Remets les lettres dans l'ordre : chaque bonne lettre allume la fusée, la dernière la fait décoller. | Souris, doigt ou clavier · 3 à 12 ans |
+| <img src="img/detective-des-formes.png" width="160" alt=""> | [Le Détective des Formes](https://omtira.github.io/jeux/detective-des-formes/) | Avec Hulotte la chouette, trouve la forme qui vient ensuite ou l'intrus, puis découvre la règle à la loupe. | Souris, doigt ou clavier · 3 à 12 ans |
+
+## Bon à savoir
+
+- Pas de compte, pas de publicité. Les records et les étoiles sont gardés dans le navigateur, sur l'appareil où l'on joue.
+- La voix dépend de l'ordinateur. Sans voix française installée, les consignes restent écrites à l'écran.
+- Chaque jeu tient dans un dossier : une page `index.html` et son fichier de réglages `config.js`.
+
+## D'où vient ce dépôt
+
+Il contient seulement la version jouable, générée depuis un projet privé par `tools/publish-site.sh`. Une modification faite ici à la main serait écrasée à la publication suivante.
