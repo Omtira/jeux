@@ -1,0 +1,688 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les familles comprennent-elles le semis et la prise grâce à la partie d'essai, et prennent-elles plaisir à préparer une grande récolte ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L'Awalé</title>
+<meta name="description" content="Le grand jeu de semis d'Afrique de l'Ouest : sème tes graines une à une autour des 12 trous, et quand ta dernière graine fait 2 ou 3 chez l'autre, ramasse-les. À deux ou contre l'ordinateur.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="L'Awalé">
+<meta property="og:description" content="Le grand jeu de semis d'Afrique de l'Ouest : sème tes graines une à une autour des 12 trous, et quand ta dernière graine fait 2 ou 3 chez l'autre, ramasse-les. À deux ou contre l'ordinateur.">
+<meta property="og:url" content="https://omtira.github.io/jeux/awale/">
+<meta property="og:image" content="https://omtira.github.io/jeux/awale/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de L'Awalé">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/awale/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #e9dcc4; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="rules.js"></script>
+<script>
+'use strict';
+// L'Awalé: sow the seeds of one pit round the board; a last seed that makes 2 or 3 on the other's side takes them.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'L\'Awalé';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32: the computer's choice between equally good moves
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 61;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const R = window.AWALE;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', MUTED = '#7d6347', GOLD = '#f2b33c';
+const SEED_SHADES = [ // polished brown seeds, each a little different
+  ['#d29a62', '#8a4f26', '#4a240e'], ['#c98a55', '#7a4320', '#3e1d0b'], ['#dba673', '#965a2d', '#55290f'], ['#bf7f4c', '#6e3a1a', '#381a09'],
+];
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+function wrapText(s, x, y, maxW, size, color = INK, weight = 700, font = FONT) { // left-aligned lines; returns the next line's y
+  ctx.font = `${weight} ${size}px ${font}`; let line = '', yy = y;
+  for (const w of s.split(' ')) { if (line && ctx.measureText(line + ' ' + w).width > maxW) { text(line, x, yy, size, color, 'left', weight, font); line = w; yy += size + 8; } else line = (line + ' ' + w).trim(); }
+  text(line, x, yy, size, color, 'left', weight, font); return yy + size + 12;
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: seeds on wood ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function knock(freq, vol, len = 0.05) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.exp(-i / (n * 0.15));
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 5; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  sow(k) { const f = 520 * Math.pow(1.06, Math.min(k, 24)); knock(f * 2.4, 0.45); tone(f, 0.07, 'triangle', 0.05); }, // a seed drops, a step higher each time
+  scoop() { knock(500, 0.35, 0.12); knock(1200, 0.2, 0.08); },                                                       // the pit is emptied into the hand
+  take(k) { tone(440 * Math.pow(1.06, Math.min(k, 30)), 0.09, 'sine', 0.08); knock(1800, 0.25); },                 // a taken seed lands in the granary
+  slam() { [392, 330].forEach((f, i) => tone(f, 0.3, 'sine', 0.07, i * 0.14)); },
+  no() { tone(196, 0.14, 'sine', 0.08); },
+  undo() { knock(700, 0.3); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.09, i * 0.12)); },
+  lose() { [523, 466, 392].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, i * 0.16)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved progress, and the series' shared map ------------------------------------------------------
+let saved = { niveaux: [], tuto: false, played: false };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('awale-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('awale-stars', JSON.stringify(saved)); } catch (e) {} }
+function played(key, field) { try { return !!JSON.parse(localStorage.getItem(key) || '{}')[field]; } catch (e) { return false; } }
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const BOARD = { x: 24, y: 180, w: 750, h: 296 };
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const MENU = {
+  two: { x: 724, y: 182, w: 250, h: 56, label: 'À deux' }, cpu: { x: 986, y: 182, w: 250, h: 56, label: 'Contre l\'ordinateur' },
+  lv: [0, 1, 2].map(i => ({ x: 724 + i * 175, y: 296, w: 162, h: 52, label: R.LEVELS[i] })),
+  play: { x: 724, y: 380, w: 512, h: 64, label: 'Jouer' },
+  tuto: { x: 724, y: 458, w: 250, h: 50, label: 'Partie d\'essai' }, rules: { x: 986, y: 458, w: 250, h: 50, label: 'Les règles' },
+};
+const BTN = {
+  undo: { x: 812, y: 404, w: 212, h: 54, label: 'Retour' }, again: { x: 1036, y: 404, w: 212, h: 54, label: 'Nouvelle partie' },
+  rules: { x: 812, y: 468, w: 212, h: 54, label: 'Les règles' }, menu: { x: 1036, y: 468, w: 212, h: 54, label: 'Menu' },
+  close: { x: 540, y: 600, w: 200, h: 54, label: 'J\'ai compris' },
+  endAgain: { x: 836, y: 616, w: 200, h: 54, label: 'Revanche' }, endMenu: { x: 1048, y: 616, w: 180, h: 54, label: 'Menu' },
+  tutoDone: { x: 832, y: 646, w: 260, h: 48, label: 'Aller au menu' },
+};
+// The board's geometry: k scales it down for the rules' small boards.
+function geo(cx = BOARD.x + BOARD.w / 2, cy = BOARD.y + BOARD.h / 2, k = 1) {
+  const gap = tune.pit_gap * k, r = tune.pit_radius * k;
+  return { cx, cy, k, gap, r, s: tune.seed_size * k, rows: [cy + 60 * k, cy - 60 * k], storeDx: 2.5 * gap + r + 54 * k };
+}
+const pitXY = (i, G) => (i < 6 ? [G.cx + (i - 2.5) * G.gap, G.rows[0]] : [G.cx + (8.5 - i) * G.gap, G.rows[1]]);
+const storeXY = (p, G) => [G.cx + (p === 0 ? 1 : -1) * G.storeDx, G.cy];
+const pitOfCol = (p, c) => (p === 0 ? c : 11 - c);
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state, setup = { cpu: true, level: 0 };
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', g: null, cpu: true, level: 0, history: [], sow: null, aiT: 0, phase: 'play', endT: 0, hover: -1, cur: 2, showRules: false, tuto: null, winner: -1, note: '' };
+}
+function startGame(cpu, level) {
+  state.g = R.newGame(); state.cpu = cpu; state.level = level;
+  state.history = []; state.sow = null; state.aiT = 0; state.phase = 'play'; state.endT = 0; state.hover = -1; state.cur = 2; state.showRules = false; state.tuto = null; state.winner = -1; state.note = '';
+  seed = (Number(params.get('seed')) || CONFIG.seed) * 419 + level * 43;
+  events.push({ type: 'start', cpu, level: R.LEVELS[level] });
+}
+// The guided first game: a sowing that crosses to the other side, the computer's turn, then a take of two pits.
+const TUTO = [
+  { who: 0, pit: 3, say: 'Touche le trou que montre la main : ses graines se sèment une à une, vers la droite, puis chez l\'autre.' },
+  { who: 1, pit: 9, say: 'L\'ordinateur sème à son tour…' },
+  { who: 0, pit: 4, say: 'Ta dernière graine fera 2 chez l\'autre : tu prends ce trou, et celui d\'avant s\'il a 2 ou 3 !' },
+];
+function startTuto() {
+  startGame(true, 0);
+  const g = state.g;
+  g.pits = [1, 0, 2, 3, 2, 4, 0, 1, 4, 1, 3, 2]; g.store = [12, 13];
+  state.tuto = { step: 0, done: false, t: 0, nudge: 0 };
+  events.push({ type: 'tutorial' });
+}
+const humanTurn = () => !state.cpu || state.g.turn === 0;
+// Starts the sowing of pit i: the rules play the whole turn at once, the board shows it seed by seed.
+function startSow(i) {
+  const g = state.g, after = R.clone(g), tr = R.play(after, i);
+  state.sow = { tr, before: R.clone(g), after, who: g.turn, k: 0, ck: 0, t: 0, mode: 'sow' };
+  state.note = ''; state.aiT = 0; sfx.scoop();
+  events.push({ type: 'sow', who: g.turn, pit: i, seeds: tr.path.length, taken: tr.taken, slam: tr.slam });
+}
+function finishSow() {
+  const s = state.sow; state.g = s.after; state.sow = null;
+  const who = state.cpu ? (s.who === 0 ? 'Tu as' : 'L\'ordinateur a') : (s.who === 0 ? 'Le joueur du bas a' : 'Le joueur du haut a');
+  state.note = s.tr.slam ? 'Ce coup prendrait toutes les graines de l\'autre : il ne prend rien.' : s.tr.taken ? `${who} pris ${s.tr.taken} graines.` : '';
+  if (s.tr.slam) sfx.slam();
+  if (state.tuto && !state.tuto.done) nextTuto();
+  afterTurn();
+}
+function afterTurn() {
+  const g = state.g;
+  if (g.winner >= 0 && !state.tuto) {
+    state.phase = 'over'; state.endT = 0; state.winner = g.winner;
+    saved.played = true; if (state.cpu && g.winner === 0) saved.niveaux[state.level] = 1; save(); state.score = saved.niveaux.filter(Boolean).length;
+    (g.winner === 0 || (!state.cpu && g.winner < 2)) ? sfx.win() : sfx.lose();
+    events.push({ type: 'end', winner: g.winner, reason: g.reason, store: g.store.slice() });
+  }
+}
+function undo() {
+  if (!state.history.length || state.tuto || state.sow) { sfx.no(); return; }
+  state.g = state.history.pop(); state.phase = 'play'; state.aiT = 0; state.note = ''; state.endT = 0; sfx.undo();
+}
+function pitAt(x, y) { const G = geo(); let best = -1, bd = G.r + 10; for (let i = 0; i < 12; i++) { const [px, py] = pitXY(i, G), d = Math.hypot(x - px, y - py); if (d < bd) { bd = d; best = i; } } return best; }
+// A human touch on pit i: sow it, when the turn and the rules allow.
+function humanAct(i) {
+  const g = state.g;
+  if (state.phase !== 'play' || state.sow || i < 0) return;
+  const tu = state.tuto;
+  if (tu) {
+    const s = TUTO[tu.step];
+    if (!s || s.who !== 0 || i !== s.pit) { sfx.no(); tu.nudge = 0.4; return; }
+  } else if (!humanTurn()) return;
+  if (R.owner(i) !== g.turn) { sfx.no(); state.note = g.turn === 0 ? 'Tes trous sont ceux de la rangée du bas.' : 'Tes trous sont ceux de la rangée du haut.'; return; }
+  if (!R.legal(g).includes(i)) {
+    sfx.no(); state.note = g.pits[i] === 0 ? 'Ce trou est vide.' : 'L\'autre n\'a plus de graines : choisis un trou qui lui en donne.'; return;
+  }
+  if (!tu) state.history.push(R.clone(g));
+  startSow(i);
+}
+function nextTuto() { const tu = state.tuto; tu.step++; tu.t = 0; state.aiT = 0; if (tu.step >= TUTO.length) { tu.done = true; state.phase = 'tutodone'; saved.tuto = true; save(); } }
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (inside(ev, MENU.two)) { setup.cpu = false; sfx.tap(); }
+        else if (inside(ev, MENU.cpu)) { setup.cpu = true; sfx.tap(); }
+        else if (inside(ev, MENU.play)) { startGame(setup.cpu, setup.level); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.tuto)) { startTuto(); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.rules)) { state.showRules = true; sfx.tap(); }
+        else MENU.lv.forEach((b, i) => { if (setup.cpu && inside(ev, b)) { setup.level = i; sfx.tap(); } });
+      }
+      if (pressed('Enter') || pressed('Space')) { if (!saved.tuto) startTuto(); else startGame(setup.cpu, setup.level); scene = 'play'; }
+    },
+    draw() { drawMenu(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      const tu = state.tuto, g = state.g;
+      if (tu) { tu.t += dt; if (tu.nudge) tu.nudge = Math.max(0, tu.nudge - dt); }
+      if (state.phase === 'over') state.endT += dt;
+      // the sowing, seed by seed, then the taken seeds one by one into the granary
+      const s = state.sow;
+      if (s && !state.showRules) {
+        s.t += dt;
+        if (s.mode === 'sow') {
+          while (s.mode === 'sow' && s.t >= tune.sow_time) { s.t -= tune.sow_time; s.k++; sfx.sow(s.k); if (s.k >= s.tr.path.length) { s.mode = s.tr.taken ? 'take' : 'done'; s.t = 0; } }
+        } else if (s.mode === 'take') {
+          while (s.mode === 'take' && s.t >= tune.take_time) { s.t -= tune.take_time; s.ck++; sfx.take(s.ck); if (s.ck >= s.tr.taken) { s.mode = 'done'; s.t = 0; } }
+        }
+        if (s.mode === 'done' && s.t >= tune.sow_time) finishSow();
+      }
+      // the computer's turn
+      if (state.phase === 'play' && !state.sow && !state.showRules) {
+        if (tu && !tu.done && TUTO[tu.step] && TUTO[tu.step].who === 1) { state.aiT += dt; if (state.aiT >= tune.ai_delay * 1.3) startSow(TUTO[tu.step].pit); }
+        else if (!tu && state.cpu && g.turn === 1 && g.winner < 0) { state.aiT += dt; if (state.aiT >= tune.ai_delay) startSow(R.MOVERS[state.level](g, rng)); }
+      }
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind === 'move') { state.hover = state.phase === 'play' && humanTurn() ? pitAt(ev.x, ev.y) : -1; continue; }
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (tu && tu.done) { if (inside(ev, BTN.tutoDone)) { scene = 'title'; sfx.tap(); } continue; }
+        if (state.phase === 'over' && state.endT > tune.end_delay) {
+          if (inside(ev, BTN.endAgain)) { startGame(state.cpu, state.level); sfx.tap(); }
+          else if (inside(ev, BTN.endMenu)) { scene = 'title'; sfx.tap(); }
+          continue;
+        }
+        if (inside(ev, BTN.undo)) undo();
+        else if (inside(ev, BTN.again)) { if (tu) startTuto(); else startGame(state.cpu, state.level); sfx.tap(); }
+        else if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); }
+        else if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); }
+        else { const i = pitAt(ev.x, ev.y); if (i >= 0) { if (R.owner(i) === state.g.turn) state.cur = i < 6 ? i : 11 - i; humanAct(i); } }
+      }
+      if (scene !== 'play') return;
+      if (pressed('ArrowLeft')) state.cur = Math.max(0, state.cur - 1);
+      if (pressed('ArrowRight')) state.cur = Math.min(5, state.cur + 1);
+      if (pressed('Space')) {
+        if (tu && tu.done) scene = 'title';
+        else if (tu && TUTO[tu.step] && TUTO[tu.step].who === 0) humanAct(TUTO[tu.step].pit); // in the guided game, Space sows the pit the hand shows
+        else humanAct(pitOfCol(state.g.turn, state.cur));
+      }
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('Escape')) { if (state.showRules) state.showRules = false; else scene = 'title'; }
+      if (pressed('Enter') && state.phase === 'over' && state.endT > tune.end_delay) startGame(state.cpu, state.level);
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: a carved wooden board, its hollows and polished brown seeds --------------------------------
+function drawTable() {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#e9dcc4'); g.addColorStop(1, '#dccaa9');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(120,85,50,0.07)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+// The board: a long block of dark wood, rounded at the ends like a dugout, with a carved band of triangles.
+function carvedBoard(x, y, w, h, k = 1) {
+  const rad = Math.min(h / 2, 70 * k);
+  ctx.save(); ctx.shadowColor = 'rgba(40,25,15,0.45)'; ctx.shadowBlur = CHEAP ? 0 : 20 * k; ctx.shadowOffsetY = 10 * k;
+  rrect(x, y, w, h, rad); ctx.fillStyle = '#4e301b'; ctx.fill(); ctx.restore();
+  const g = ctx.createLinearGradient(x, y, x, y + h); g.addColorStop(0, '#7d5131'); g.addColorStop(0.45, '#6b4428'); g.addColorStop(1, '#55341d');
+  rrect(x + 8 * k, y + 8 * k, w - 16 * k, h - 16 * k, rad - 8 * k); ctx.fillStyle = g; ctx.fill();
+  ctx.save(); rrect(x + 8 * k, y + 8 * k, w - 16 * k, h - 16 * k, rad - 8 * k); ctx.clip(); ctx.strokeStyle = 'rgba(40,22,10,0.2)'; ctx.lineWidth = 1.5 * k;
+  for (let i = 0; i < 14; i++) { const yy = y + 12 * k + i * (h / 14); ctx.beginPath(); ctx.moveTo(x, yy); ctx.bezierCurveTo(x + w * 0.3, yy + 10 * k * Math.sin(i * 1.3), x + w * 0.6, yy - 9 * k * Math.cos(i), x + w, yy + 5 * k); ctx.stroke(); }
+  ctx.restore();
+  // the carved middle band between the two rows: a run of small triangles
+  const cy = y + h / 2; ctx.fillStyle = 'rgba(30,16,8,0.45)';
+  for (let px = x + 150 * k; px < x + w - 150 * k; px += 16 * k) { ctx.beginPath(); ctx.moveTo(px, cy - 5 * k); ctx.lineTo(px + 8 * k, cy - 5 * k); ctx.lineTo(px + 4 * k, cy + 3 * k); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.moveTo(px + 8 * k, cy + 5 * k); ctx.lineTo(px + 16 * k, cy + 5 * k); ctx.lineTo(px + 12 * k, cy - 3 * k); ctx.closePath(); ctx.fill(); }
+  rrect(x + 8 * k, y + 8 * k, w - 16 * k, h - 16 * k, rad - 8 * k); ctx.strokeStyle = 'rgba(240,200,150,0.22)'; ctx.lineWidth = 2 * k; ctx.stroke();
+}
+function hollow(x, y, rx, ry, k = 1) { // a carved hollow: a dark inside, a lit lower rim
+  const g = ctx.createRadialGradient(x, y - ry * 0.35, ry * 0.1, x, y, Math.max(rx, ry));
+  g.addColorStop(0, '#3a2112'); g.addColorStop(0.8, '#24130a'); g.addColorStop(1, '#1a0d06');
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0.15 * Math.PI, 0.85 * Math.PI); ctx.strokeStyle = 'rgba(255,210,160,0.28)'; ctx.lineWidth = 2.5 * k; ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 1.15 * Math.PI, 1.85 * Math.PI); ctx.strokeStyle = 'rgba(10,4,0,0.5)'; ctx.lineWidth = 2.5 * k; ctx.stroke();
+}
+// One polished seed: an oval with a lit side, a dark side, a shine and the small scar where it hung.
+function seedShape(x, y, s, rot, shade, lift = 0) {
+  const [hi, mid, lo] = SEED_SHADES[shade % SEED_SHADES.length];
+  ctx.save(); ctx.translate(x, y - lift); ctx.rotate(rot);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(1.5, s * 0.45 + lift * 0.4, s, s * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+  const g = ctx.createRadialGradient(-s * 0.35, -s * 0.3, s * 0.1, 0, 0, s * 1.1);
+  g.addColorStop(0, hi); g.addColorStop(0.6, mid); g.addColorStop(1, lo);
+  ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.74, 0, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = 'rgba(30,12,4,0.55)'; ctx.lineWidth = Math.max(0.8, s * 0.12); ctx.beginPath(); ctx.moveTo(s * 0.62, -s * 0.18); ctx.lineTo(s * 0.86, s * 0.08); ctx.stroke(); // the scar
+  ctx.fillStyle = 'rgba(255,240,215,0.65)'; ctx.beginPath(); ctx.ellipse(-s * 0.34, -s * 0.3, s * 0.3, s * 0.14, -0.4, 0, Math.PI * 2); ctx.fill(); // the shine
+  ctx.restore();
+}
+// n seeds in a hollow at (x, y): a spiral, then a second layer on top.
+function seedsIn(x, y, n, rad, s, salt, liftLast = 0) {
+  const per = 17;
+  for (let j = 0; j < n; j++) {
+    const layer = Math.floor(j / per), q = j % per, a = q * 2.39996 + layer * 0.9 + salt, f = Math.sqrt((q + 0.5) / per) * (rad - s * 1.3);
+    seedShape(x + Math.cos(a) * f, y + Math.sin(a) * f * 0.92 - layer * s * 0.55, s, a * 1.7 + salt, (j * 7 + salt * 3) | 0, j === n - 1 ? liftLast : 0);
+  }
+}
+function seedsInStore(x, y, n, rx, ry, s, salt) {
+  for (let j = 0; j < n; j++) { const a = j * 2.39996 + salt, f = Math.sqrt((j + 0.5) / 50); seedShape(x + Math.cos(a) * f * (rx - s), y + Math.sin(a) * f * (ry - s), s, a * 1.3, (j * 5 + 1) | 0); }
+}
+function countChip(x, y, n, k = 1, hot = false) {
+  const w = (n > 9 ? 34 : 26) * k, h = 22 * k;
+  rrect(x - w / 2, y - h / 2, w, h, 7 * k); ctx.fillStyle = hot ? '#fff3bf' : 'rgba(251,243,228,0.92)'; ctx.fill(); ctx.strokeStyle = 'rgba(139,106,69,0.6)'; ctx.lineWidth = 1; ctx.stroke();
+  text(String(n), x, y + 1, Math.round(15 * k), INK, 'center', 800);
+}
+// What the board shows now: during a sowing, the seeds dropped so far and the seeds taken so far.
+function view() {
+  const s = state.sow, g = state.g;
+  if (!s) return { pits: g.pits, store: g.store, drop: -1, fly: null };
+  const pits = s.before.pits.slice(), store = s.before.store.slice();
+  pits[s.tr.from] = 0;
+  for (let j = 0; j < s.k; j++) pits[s.tr.path[j]]++;
+  let left = s.ck, fly = null;
+  for (const [pit, n] of s.tr.caps) { const m = Math.min(left, n); pits[pit] -= m; left -= m; if (!fly && pits[pit] > 0 && s.mode === 'take') fly = pit; }
+  store[s.who] += s.ck;
+  return { pits, store, drop: s.mode === 'sow' && s.k > 0 ? s.tr.path[s.k - 1] : -1, fly };
+}
+function drawBoardAt(G, pits, store, opts = {}) {
+  const k = G.k, bw = 2 * G.storeDx + 2 * (40 * k + 14 * k) + 4 * k, bh = 296 * k;
+  carvedBoard(G.cx - bw / 2, G.cy - bh / 2, bw, bh, k);
+  // the side whose turn it is: a warm light under its row
+  if (opts.active >= 0) { const y = G.rows[opts.active]; ctx.save(); ctx.fillStyle = 'rgba(255,214,140,0.16)'; rrect(G.cx - 3 * G.gap, y - G.r - 10 * k, 6 * G.gap, 2 * G.r + 20 * k, 30 * k); ctx.fill(); ctx.restore(); }
+  for (const p of [0, 1]) { const [x, y] = storeXY(p, G); hollow(x, y, 40 * k, 100 * k, k); seedsInStore(x, y, store[p], 40 * k, 100 * k, G.s, p * 2.1); }
+  for (let i = 0; i < 12; i++) {
+    const [x, y] = pitXY(i, G), lift = i === opts.drop ? Math.max(0, 1 - opts.dropT) * 16 * k : 0;
+    const glow = opts.glow && opts.glow.includes(i), take = opts.take && opts.take.includes(i);
+    if (glow || take) { ctx.save(); if (!CHEAP) { ctx.shadowColor = take ? 'rgba(255,120,60,0.9)' : 'rgba(255,205,110,0.9)'; ctx.shadowBlur = 16 * k; } ctx.strokeStyle = take ? 'rgba(235,110,60,0.95)' : 'rgba(255,210,120,0.85)'; ctx.lineWidth = 4 * k; ctx.beginPath(); ctx.arc(x, y, G.r + 3 * k, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+    hollow(x, y, G.r, G.r * 0.94, k);
+    seedsIn(x, y, pits[i], G.r, G.s, i * 1.3, lift);
+    if (opts.counts !== false) countChip(x, y + (i < 6 ? 1 : -1) * (G.r + 17 * k), pits[i], k, i === opts.drop);
+  }
+  if (opts.counts !== false) for (const p of [0, 1]) { const [x, y] = storeXY(p, G); countChip(x, y + (p === 0 ? 1 : -1) * 118 * k, store[p], k * 1.1, opts.storeHot === p); }
+}
+function hand(x, y, t) { // a paper hand pointing down at (x, y)
+  const bob = Math.sin(t * 6) * 6;
+  ctx.save(); ctx.translate(x + 6, y - 18 - bob);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 5; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#f6e6cc'; ctx.strokeStyle = '#8a6a48'; ctx.lineWidth = 1.5;
+  rrect(-12, -62, 34, 30, 9); ctx.fill(); ctx.shadowColor = 'transparent'; ctx.stroke();
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 3; rrect(-12, -38, 11, 38, 5.5); ctx.fill(); ctx.restore(); rrect(-12, -38, 11, 38, 5.5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(2, -40); ctx.lineTo(2, -52); ctx.moveTo(11, -40); ctx.lineTo(11, -52); ctx.stroke();
+  ctx.fillStyle = '#c4553a'; rrect(-14, -72, 38, 10, 3); ctx.fill();
+  ctx.restore();
+}
+function sowHand(x, y, n, t) { // the hand that sows: cupped, holding the seeds still to drop
+  ctx.save(); ctx.translate(x, y - 50 + Math.sin(t * 10) * 2);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 6; ctx.shadowOffsetY = 4;
+  ctx.fillStyle = '#f6e6cc'; ctx.strokeStyle = '#8a6a48'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-26, -6); ctx.quadraticCurveTo(-28, 18, 0, 20); ctx.quadraticCurveTo(28, 18, 26, -6); ctx.closePath(); ctx.fill(); ctx.shadowColor = 'transparent'; ctx.stroke();
+  for (let j = 0; j < Math.min(n, 5); j++) seedShape(-14 + j * 7, -6 - (j % 2) * 4, 6, j, j);
+  ctx.beginPath(); ctx.moveTo(-26, -6); ctx.quadraticCurveTo(0, 4, 26, -6); ctx.stroke();
+  ctx.fillStyle = '#c4553a'; rrect(-12, 18, 24, 7, 3); ctx.fill();
+  ctx.restore();
+  rrect(x + 22, y - 86, 36, 24, 8); ctx.fillStyle = '#fff3bf'; ctx.fill(); ctx.strokeStyle = 'rgba(139,106,69,0.6)'; ctx.lineWidth = 1; ctx.stroke();
+  text(String(n), x + 40, y - 73, 15, INK, 'center', 800);
+}
+function sowArrow(x, y, w, h, col) { // a looping arrow: right along the bottom row, left along the top row
+  ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  rrect(x, y, w, h, h / 2); ctx.stroke();
+  const head = (hx, hy, dir) => { ctx.beginPath(); ctx.moveTo(hx + dir * 7, hy); ctx.lineTo(hx - dir * 4, hy - 6); ctx.lineTo(hx - dir * 4, hy + 6); ctx.closePath(); ctx.fill(); };
+  head(x + w / 2, y + h, 1); head(x + w / 2, y, -1);
+  ctx.restore();
+}
+function button(b, fill = PAPER, enabled = true, on = false) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.55;
+  paperCard(b.x, b.y, b.w, b.h, 12, on ? '#fff3bf' : fill, enabled ? 3 : 1); ctx.restore();
+  if (on) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 10); ctx.strokeStyle = '#c4553a'; ctx.lineWidth = 3; ctx.stroke(); }
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 16 ? 18 : 20, enabled ? INK : MUTED, 'center', 700);
+}
+function playerName(i) { return state.cpu ? (i === 0 ? 'Toi' : `L'ordinateur · ${R.LEVELS[state.level]}`) : (i === 0 ? 'Joueur du bas' : 'Joueur du haut'); }
+function playerCard(i, x, y, v) {
+  const g = state.g, s = state.sow, active = state.phase === 'play' && (s ? s.who === i : g.turn === i);
+  paperCard(x, y, 436, 92, 14, active ? '#fff6dc' : PAPER, active ? 5 : 2);
+  if (active) { rrect(x + 2, y + 2, 432, 88, 12); ctx.strokeStyle = '#b8862f'; ctx.lineWidth = 3; ctx.stroke(); }
+  ctx.save(); ctx.beginPath(); ctx.ellipse(x + 46, y + 46, 30, 26, 0, 0, Math.PI * 2); ctx.fillStyle = '#5c3a22'; ctx.fill(); ctx.restore();
+  seedsIn(x + 46, y + 46, 5, 26, 8, i * 2);
+  text(playerName(i), x + 90, y + 32, 21, INK, 'left', 700, SERIF);
+  const sub = s && s.who === i ? (s.mode === 'take' ? 'prend des graines !' : 'sème…') : state.cpu && i === 1 && active ? 'réfléchit…' : `${i === 0 ? 'rangée du bas' : 'rangée du haut'} · il en faut ${R.WIN}`;
+  text(sub, x + 90, y + 62, 15, MUTED, 'left', 700);
+  text(String(v.store[i]), x + 410, y + 46, 40, INK, 'right', 700, SERIF);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  const G = geo(), g = state.g, tu = state.tuto, s = state.sow, v = view();
+  const me = humanTurn() && state.phase === 'play' && !s;
+  const legal = me && g.winner < 0 ? R.legal(g) : [];
+  let glow = tu ? [] : legal, take = s && s.mode !== 'sow' ? s.tr.caps.map(c => c[0]) : [];
+  drawBoardAt(G, v.pits, v.store, { active: state.phase === 'play' ? (s ? s.who : g.turn) : -1, drop: v.drop, dropT: s ? s.t / (tune.sow_time * 0.7) : 1, glow, take, storeHot: s && s.mode === 'take' ? s.who : -1 });
+  // a taken seed flying to the granary
+  if (s && s.mode === 'take' && v.fly !== null) { const [x0, y0] = pitXY(v.fly, G), [x1, y1] = storeXY(s.who, G), f = Math.min(1, s.t / tune.take_time); seedShape(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f - Math.sin(f * Math.PI) * 60, G.s * 1.2, f * 6, s.ck, 0); }
+  // the sowing hand above the next pit
+  if (s && s.mode === 'sow' && s.k < s.tr.path.length) { const [x, y] = pitXY(s.tr.path[s.k], G); sowHand(x, y - G.r * 0.2, s.tr.path.length - s.k, state.t); }
+  // the keyboard cursor, and the pit under the mouse
+  if (me && !tu) { const [x, y] = pitXY(pitOfCol(g.turn, state.cur), G); ctx.save(); ctx.setLineDash([5, 5]); ctx.lineDashOffset = -state.t * 16; ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, G.r + 9, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  if (me && state.hover >= 0 && legal.includes(state.hover)) { const [x, y] = pitXY(state.hover, G); ctx.fillStyle = 'rgba(255,233,168,0.12)'; ctx.beginPath(); ctx.arc(x, y, G.r, 0, Math.PI * 2); ctx.fill(); }
+  // the two sides, named above and below the board
+  const name = i => state.cpu ? (i === 0 ? 'Ta rangée' : 'La rangée de l\'ordinateur') : (i === 0 ? 'Rangée du joueur du bas' : 'Rangée du joueur du haut');
+  text(name(1), G.cx, BOARD.y - 22, 17, INK, 'center', 700, SERIF); text('grenier', storeXY(1, G)[0], BOARD.y - 22, 14, MUTED, 'center', 700);
+  text(name(0), G.cx, BOARD.y + BOARD.h + 24, 17, INK, 'center', 700, SERIF); text('grenier', storeXY(0, G)[0], BOARD.y + BOARD.h + 24, 14, MUTED, 'center', 700);
+  sowArrow(330, 556, 70, 34, '#8a5a32'); text('Les graines tournent dans ce sens :', 316, 573, 16, MUTED, 'right', 700);
+  text('vers la droite en bas, vers la gauche en haut.', 414, 573, 16, MUTED, 'left', 700);
+  text(tu ? 'Partie d\'essai' : 'graines prises', 1248, 38, 16, MUTED, 'right', 700);
+  text(TITLE, 812, 36, 28, INK, 'left', 700, SERIF);
+  playerCard(0, 812, 70, v); playerCard(1, 812, 172, v);
+  // the paper tag that says what to do now
+  const feed = me && R.sideSum(g, 1 - g.turn) === 0;
+  const tag = s ? (s.mode === 'take' ? 'PRISE' : 'SEMIS') : feed ? 'NOURRIS' : 'SÈME';
+  const say = state.phase !== 'play' ? '' : s ? (s.mode === 'take' ? `Prise ! ${s.tr.taken} graines vont au grenier.` : s.tr.slam && s.k >= s.tr.path.length ? 'Il prendrait tout : rien n\'est pris.' : 'Une graine dans chaque trou, en sautant le trou de départ.')
+    : state.note ? state.note : !me ? '' : feed ? 'L\'autre n\'a plus de graines : sème un trou qui lui en donne.' : state.cpu ? 'Touche un de tes trous : ses graines se sèment une à une.' : `${playerName(g.turn)} : touche un trou de ta rangée.`;
+  paperCard(812, 284, 436, 104, 12, s && s.mode === 'take' ? '#fff0dc' : PAPER, 2);
+  if (state.phase === 'play') { rrect(830, 296, 112, 28, 6); ctx.fillStyle = '#c4553a'; ctx.fill(); text(tag, 886, 311, 14, '#fff6e6', 'center', 800); }
+  wrapText(say, 830, 344, 400, 16, INK, 600);
+  button(BTN.undo, PAPER, !tu && state.history.length > 0 && !s && (state.phase === 'play' || state.phase === 'over')); button(BTN.again); button(BTN.rules); button(BTN.menu);
+  if (!tu && !(state.phase === 'over' && state.endT > tune.end_delay)) {
+    text('Clavier : ← → choisit un trou · Espace sème · Z retour', 812, 548, 15, MUTED, 'left', 600);
+    text('Astuce : un trou qui garde beaucoup de graines', 812, 576, 15, MUTED, 'left', 600);
+    text('peut faire le tour du plateau et une grande prise.', 812, 598, 15, MUTED, 'left', 600);
+  }
+  if (tu) drawTuto(G);
+  if (state.phase === 'over' && state.endT > tune.end_delay && !tu) {
+    const w = state.winner;
+    paperCard(812, 528, 436, 180, 16, '#fff9db', 6);
+    const title = w === 2 ? 'Égalité !' : state.cpu ? (w === 0 ? 'Tu as gagné !' : 'L\'ordinateur gagne') : `${playerName(w)} gagne !`;
+    text(title, 834, 556, 26, INK, 'left', 700, SERIF);
+    const why = g.reason === 'starve' ? 'L\'autre ne pouvait plus être nourri : chacun garde les graines de son côté.' : g.reason === 'loop' ? 'La partie tournait en rond : chacun garde les graines de son côté.' : '';
+    text(`${g.store[0]} graines à ${g.store[1]}`, 834, 588, 18, INK, 'left', 700);
+    if (why) wrapText(why, 834, 612, 396, 14, MUTED, 700);
+    button(BTN.endAgain, '#d3f9d8'); button(BTN.endMenu);
+  }
+  if (state.showRules) drawRules();
+}
+function drawTuto(G) {
+  const tu = state.tuto, s = TUTO[tu.step];
+  paperCard(812, 536, 436, 168, 14, '#fff9db', 6);
+  if (tu.done) {
+    const y2 = wrapText('Bravo, tu sais jouer !', 832, 562, 396, 20, INK, 700, SERIF);
+    wrapText('Si l\'autre n\'a plus de graines, tu dois lui en donner. Le premier à 25 gagne.', 832, y2, 396, 16, INK, 600);
+    button(BTN.tutoDone, '#d3f9d8');
+    return;
+  }
+  wrapText(s.say, 832, 566, 396, 17, INK, 700);
+  if (s.who === 0 && !state.sow) { const [x, y] = pitXY(s.pit, G), shake = tu.nudge ? Math.sin(tu.nudge * 60) * 6 : 0; hand(x + shake, y - G.r * 0.3, state.t); }
+}
+function drawRules() {
+  ctx.fillStyle = 'rgba(40,25,15,0.55)'; ctx.fillRect(0, 0, W, H);
+  paperCard(140, 70, 1000, 610, 18, PAPER, 8);
+  text('Les règles de l\'Awalé', 640, 112, 30, INK, 'center', 700, SERIF);
+  const panels = [
+    { pits: [4, 4, 0, 5, 5, 5, 5, 4, 4, 4, 4, 4], store: [0, 0], glow: [3, 4, 5], take: [], t: '1. Sème', l1: 'Prends toutes les graines d\'un de tes', l2: 'trous et sème-les une par trou.', from: 2 },
+    { pits: [2, 1, 0, 3, 0, 1, 3, 2, 5, 1, 4, 2], store: [6, 8], glow: [], take: [6, 7], t: '2. Prends à 2 ou 3', l1: 'Ta dernière graine fait 2 ou 3 chez lui ?', l2: 'Prends-les, et les trous d\'avant à 2 ou 3.' },
+    { pits: [0, 3, 1, 2, 0, 6, 0, 0, 0, 0, 0, 0], store: [18, 18], glow: [5], take: [], t: '3. Nourris l\'autre', l1: 'S\'il n\'a plus de graines, sème un', l2: 'trou qui lui en donne.' },
+  ];
+  panels.forEach((p, i) => {
+    const x = 190 + i * 310, y = 150;
+    paperCard(x, y, 280, 370, 12, '#f6ecd8', 2);
+    const G = geo(x + 140, y + 145, 0.34);
+    drawBoardAt(G, p.pits, p.store, { active: -1, glow: p.glow, take: p.take, counts: false });
+    if (p.from !== undefined) { const [hx, hy] = pitXY(p.from, G); hand(hx, hy - 4, 0); }
+    text(p.t, x + 140, y + 270, 19, INK, 'center', 700, SERIF);
+    text(p.l1, x + 140, y + 304, 14, INK, 'center', 600); text(p.l2, x + 140, y + 326, 14, INK, 'center', 600);
+  });
+  text('Le premier à 25 graines gagne. Un coup qui prendrait toutes les graines de l\'autre ne prend rien.', 640, 556, 16, MUTED, 'center', 700);
+  button(BTN.close, '#d3f9d8');
+}
+// ---- The menu: the series' paper world map and the game's origin card ----------------------------------
+const CONTINENTS = [
+  [[.05, .15], [.18, .08], [.3, .1], [.33, .2], [.27, .3], [.24, .42], [.2, .45], [.14, .35], [.07, .3]],
+  [[.24, .48], [.31, .52], [.34, .62], [.3, .8], [.27, .9], [.24, .78], [.22, .6]],
+  [[.44, .14], [.52, .1], [.58, .14], [.56, .24], [.5, .3], [.45, .28], [.43, .22]],
+  [[.44, .34], [.52, .32], [.6, .38], [.62, .5], [.58, .62], [.54, .76], [.5, .72], [.47, .56], [.42, .46]],
+  [[.58, .1], [.75, .06], [.92, .12], [.95, .24], [.86, .36], [.78, .44], [.7, .4], [.63, .34], [.58, .24]],
+  [[.8, .66], [.9, .64], [.93, .74], [.85, .8], [.79, .74]],
+  [[.612, .63], [.632, .615], [.638, .7], [.62, .72]],
+];
+const PINS = [
+  { name: 'France', game: 'Pipopipette', at: [.475, .22], left: true, lit: () => played('pipopipette-stars', 'france') },
+  { name: 'Empire romain', game: 'Moulin', at: [.515, .27], lit: () => played('moulin-stars', 'played') },
+  { name: 'Afrique de l\'Ouest', game: 'Awalé', at: [.455, .46], left: true, lit: () => saved.played, me: true },
+  { at: [.632, .665] },
+];
+function compass(x, y, r, lit) {
+  if (lit) { const g = ctx.createRadialGradient(x, y, 2, x, y, r * 2.2); g.addColorStop(0, 'rgba(255,200,80,0.75)'); g.addColorStop(1, 'rgba(255,200,80,0)'); ctx.fillStyle = g; ctx.fillRect(x - r * 2.2, y - r * 2.2, r * 4.4, r * 4.4); }
+  ctx.save(); ctx.translate(x, y);
+  for (let i = 0; i < 8; i++) { ctx.rotate(Math.PI / 4); const long = i % 2 === 0, l = long ? r : r * 0.6; ctx.beginPath(); ctx.moveTo(0, -l); ctx.lineTo(r * 0.18, 0); ctx.lineTo(-r * 0.18, 0); ctx.closePath(); ctx.fillStyle = lit ? (long ? GOLD : '#d98a2a') : (long ? '#c9b48e' : '#b09a74'); ctx.fill(); ctx.strokeStyle = 'rgba(80,55,30,0.6)'; ctx.lineWidth = 1; ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.15, 0, Math.PI * 2); ctx.fillStyle = '#6b4a2e'; ctx.fill();
+  ctx.restore();
+}
+function worldMap(x, y, w, h) {
+  paperCard(x, y, w, h, 10, '#f3e6c8', 3);
+  ctx.save(); rrect(x, y, w, h, 10); ctx.clip();
+  ctx.fillStyle = '#cfdde0'; ctx.fillRect(x + 10, y + 10, w - 20, h - 20);
+  ctx.strokeStyle = 'rgba(80,110,130,0.2)'; ctx.lineWidth = 1; for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo(x, y + i * h / 6); ctx.lineTo(x + w, y + i * h / 6); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x + i * w / 6, y); ctx.lineTo(x + i * w / 6, y + h); ctx.stroke(); }
+  for (const poly of CONTINENTS) {
+    ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.25)'; ctx.shadowBlur = CHEAP ? 0 : 4; ctx.shadowOffsetY = 2;
+    ctx.beginPath(); poly.forEach(([px, py], i) => { const X = x + 10 + px * (w - 20), Y = y + 10 + py * (h - 20); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.closePath();
+    ctx.fillStyle = '#e8d6ae'; ctx.fill(); ctx.restore(); ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+  ctx.restore();
+  for (const p of PINS) {
+    const X = x + 10 + p.at[0] * (w - 20), Y = y + 10 + p.at[1] * (h - 20), on = p.lit && p.lit();
+    if (on) { const g = ctx.createRadialGradient(X, Y, 2, X, Y, 26); g.addColorStop(0, 'rgba(255,200,80,0.8)'); g.addColorStop(1, 'rgba(255,200,80,0)'); ctx.fillStyle = g; ctx.fillRect(X - 26, Y - 26, 52, 52); }
+    ctx.strokeStyle = '#6b4a2e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - 16); ctx.stroke();
+    ctx.beginPath(); ctx.arc(X, Y - 20, p.name ? 7 : 5, 0, Math.PI * 2); ctx.fillStyle = on ? GOLD : p.me ? '#c4553a' : p.name ? '#d08a6a' : '#bfae8e'; ctx.fill(); ctx.strokeStyle = 'rgba(60,30,10,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+    if (p.name) text(on ? `${p.name} · ${p.game}` : p.name, p.left ? X - 12 : X + 12, p.left ? Y - 22 : Y - 8, 13, INK, p.left ? 'right' : 'left', 700, SERIF);
+  }
+  const cx = x + 10 + 0.38 * (w - 20), cy = y + 10 + 0.66 * (h - 20), mg = played('morpion-geant-stars', 'played');
+  compass(cx, cy, 24, mg);
+  text('Partout dans', cx + 30, cy - 8, 13, INK, 'left', 700, SERIF); text(mg ? 'le monde · Morpion' : 'le monde', cx + 30, cy + 8, 13, INK, 'left', 700, SERIF);
+}
+function drawMenu() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Les Jeux du Monde', 360, 44, 18, MUTED, 'center', 700);
+  text(TITLE, 360, 76, 38, INK, 'center', 700, SERIF);
+  worldMap(40, 104, 640, 330);
+  paperCard(40, 450, 640, 250, 14, '#fbf3e4', 3);
+  text('D\'où vient ce jeu ?', 64, 480, 20, INK, 'left', 700, SERIF);
+  const fiche = [
+    'L\'awalé fait partie de la grande famille des mancalas, les jeux de',
+    'semis, joués dans toute l\'Afrique et jusqu\'en Asie. Celui-ci vient',
+    'd\'Afrique de l\'Ouest : on l\'appelle oware au Ghana et awalé en',
+    'Côte d\'Ivoire. On y joue sur un tablier de bois sculpté, ou dans',
+    'de petits trous creusés dans le sable. C\'est un jeu de calcul :',
+    'avant de semer, on compte où tombera la dernière graine.',
+  ];
+  fiche.forEach((l, i) => text(l, 64, 516 + i * 28, 16, '#5e4a33', 'left', 600));
+  paperCard(704, 104, 552, 596, 16, PAPER, 3);
+  text('Choisis ta partie', 724, 140, 24, INK, 'left', 700, SERIF);
+  button(MENU.two, PAPER, true, !setup.cpu); button(MENU.cpu, PAPER, true, setup.cpu);
+  text('Niveau de l\'ordinateur', 724, 274, 16, MUTED, 'left', 700);
+  MENU.lv.forEach((b, i) => button(b, PAPER, setup.cpu, setup.cpu && setup.level === i));
+  button(MENU.play, '#d3f9d8');
+  button(MENU.tuto, saved.tuto ? PAPER : '#fff3bf'); button(MENU.rules);
+  text('Tes victoires contre l\'ordinateur', 724, 560, 15, MUTED, 'left', 700);
+  R.LEVELS.forEach((n, l) => {
+    const x = 760 + l * 170, y = 610;
+    if (saved.niveaux[l]) { ctx.beginPath(); ctx.arc(x, y, 20, 0, Math.PI * 2); ctx.strokeStyle = GOLD; ctx.lineWidth = 3; ctx.stroke(); seedShape(x, y, 13, -0.4, l); }
+    else { ctx.beginPath(); ctx.arc(x, y, 18, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(139,106,69,0.5)'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    text(n, x + 30, y, 15, INK, 'left', 700);
+  });
+  if (!saved.tuto) text('Première fois ? Commence par la partie d\'essai.', 980, 676, 14, '#c4553a', 'center', 700);
+  if (state.showRules) drawRules();
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures de l\'Awalé', W / 2, 40, 34, INK, 'center', 700, SERIF);
+  const L = (s, x) => text(s, x, 228, 15, INK, 'center', 700, SERIF);
+  [0, 1, 2, 3].forEach(i => seedShape(66 + i * 42, 140, 17, -0.5 + i * 0.7, i)); L('Les graines polies', 129);
+  ctx.save(); ctx.fillStyle = '#6b4428'; rrect(260, 90, 110, 104, 20); ctx.fill(); ctx.restore(); hollow(315, 142, 42, 39); seedsIn(315, 142, 6, 42, 9, 1); L('Un trou et ses graines', 315);
+  hand(492, 170, 0); L('La main qui montre', 492);
+  sowHand(662, 178, 4, 0); L('La main qui sème', 662);
+  compass(815, 145, 38, true); L('La rose des vents', 815);
+  sowArrow(920, 128, 90, 40, '#8a5a32'); L('Le sens du semis', 965);
+  ctx.save(); ctx.fillStyle = '#6b4428'; rrect(1110, 60, 110, 170, 30); ctx.fill(); ctx.restore(); hollow(1165, 145, 34, 70); seedsInStore(1165, 145, 18, 34, 70, 8, 0); text('Le grenier', 1165, 248, 15, INK, 'center', 700, SERIF);
+  const G = geo(330, 420, 0.7); drawBoardAt(G, [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4], [0, 0], { active: -1 }); text('Le tablier sculpté', 330, 560, 16, INK, 'center', 700, SERIF);
+  worldMap(720, 300, 520, 280); text('La carte des Jeux du Monde', 980, 610, 16, INK, 'center', 700, SERIF);
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, MUTED, 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+startGame(params.get('mode') !== 'two', Math.max(0, Math.min(2, Number(params.get('level') || 1) - 1)));
+if (params.get('tuto') === '1' || (!saved.tuto && !params.get('scene'))) { startTuto(); scene = 'play'; } // the very first visit opens on the guided game
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

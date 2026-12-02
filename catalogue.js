@@ -203,4 +203,16 @@ window.CATALOGUE = [
     etoilesCle: 'moulin-stars',
     etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
   },
+  {
+    titre: 'L\'Awalé',
+    dossier: 'awale',
+    image: 'img/awale.png',
+    pitch: 'Le grand jeu de semis d\'Afrique de l\'Ouest : sème tes graines une à une autour des 12 trous, et quand ta dernière graine fait 2 ou 3 chez l\'autre, ramasse-les. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · dès 7 ans',
+    tags: ['Jeu de plateau', 'Afrique de l\'Ouest', 'À deux'],
+    ajoute: '2026-12-02',
+    rubrique: 'Jeux du Monde',
+    etoilesCle: 'awale-stars',
+    etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
+  },
 ];
