@@ -227,4 +227,16 @@ window.CATALOGUE = [
     etoilesCle: 'dames-stars',
     etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
   },
+  {
+    titre: 'Le Fanorona',
+    dossier: 'fanorona',
+    image: 'img/fanorona.png',
+    pitch: 'Le grand jeu de Madagascar : en approchant ou en t\'éloignant d\'une pierre de l\'autre, tu prends toute sa file, puis tu enchaînes en zigzag. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · dès 7 ans',
+    tags: ['Jeu de plateau', 'Madagascar', 'À deux'],
+    ajoute: '2026-12-02',
+    rubrique: 'Jeux du Monde',
+    etoilesCle: 'fanorona-stars',
+    etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
+  },
 ];

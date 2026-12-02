@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a corner of the fanorona board, its lines cut into wood, with stones -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#6b4428" stroke="#3e2615" stroke-width="3"/>
+  <g stroke="#2e1b0e" stroke-width="3" stroke-linecap="round">
+    <path d="M12 12 H52 M12 32 H52 M12 52 H52 M12 12 V52 M32 12 V52 M52 12 V52 M12 12 L52 52 M52 12 L12 52"/>
+  </g>
+  <ellipse cx="12" cy="52" rx="7" ry="5.5" fill="#efe6d2" stroke="#8c7d60" stroke-width="1.2"/>
+  <ellipse cx="32" cy="52" rx="7" ry="5.5" fill="#efe6d2" stroke="#8c7d60" stroke-width="1.2"/>
+  <ellipse cx="32" cy="12" rx="7" ry="5.5" fill="#4b525d" stroke="#15181c" stroke-width="1.2"/>
+  <ellipse cx="52" cy="12" rx="7" ry="5.5" fill="#4b525d" stroke="#15181c" stroke-width="1.2"/>
+  <path d="M32 46 V38" stroke="#ffd27a" stroke-width="3" stroke-linecap="round"/>
+</svg>

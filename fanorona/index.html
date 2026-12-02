@@ -1,0 +1,700 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les familles comprennent-elles la prise par approche et par éloignement grâce à la partie d'essai, et prennent-elles plaisir aux longues suites de prises ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Fanorona</title>
+<meta name="description" content="Le grand jeu de Madagascar : en approchant ou en t'éloignant d'une pierre de l'autre, tu prends toute sa file, puis tu enchaînes en zigzag. À deux ou contre l'ordinateur.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Le Fanorona">
+<meta property="og:description" content="Le grand jeu de Madagascar : en approchant ou en t'éloignant d'une pierre de l'autre, tu prends toute sa file, puis tu enchaînes en zigzag. À deux ou contre l'ordinateur.">
+<meta property="og:url" content="https://omtira.github.io/jeux/fanorona/">
+<meta property="og:image" content="https://omtira.github.io/jeux/fanorona/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Le Fanorona">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/fanorona/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #e9dcc4; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="rules.js"></script>
+<script>
+'use strict';
+// Le Fanorona: one step of a stone takes a whole line, by approach or by withdrawal, then again in a zigzag.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Le Fanorona';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32: the computer's choice between equally good moves
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 71;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const R = window.FANORONA;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', MUTED = '#7d6347', GOLD = '#f2b33c';
+const PLAYERS = [
+  { name: 'Calcaire', light: '#fbf6ea', mid: '#e3d8c0', dark: '#a8997a', edge: '#8c7d60' },
+  { name: 'Ardoise', light: '#8a93a0', mid: '#4b525d', dark: '#22262d', edge: '#15181c' },
+];
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+function wrapText(s, x, y, maxW, size, color = INK, weight = 700, font = FONT) { // left-aligned lines; returns the next line's y
+  ctx.font = `${weight} ${size}px ${font}`; let line = '', yy = y;
+  for (const w of s.split(' ')) { if (line && ctx.measureText(line + ' ' + w).width > maxW) { text(line, x, yy, size, color, 'left', weight, font); line = w; yy += size + 8; } else line = (line + ' ' + w).trim(); }
+  text(line, x, yy, size, color, 'left', weight, font); return yy + size + 12;
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: stone on wood ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function knock(freq, vol, len = 0.06) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.exp(-i / (n * 0.15));
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 4; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  slide() { knock(600, 0.25, 0.16); knock(1400, 0.35); },                         // a stone pushed along the groove
+  shake() { knock(900, 0.2, 0.2); },                                              // the line about to go rattles
+  take(k) { knock(420, 0.45, 0.09); tone(330 + k * 35, 0.14, 'sine', 0.06); },    // each taken stone a little higher
+  end() { [523, 659, 784].forEach((f, i) => tone(f, 0.4, 'sine', 0.06, i * 0.07)); }, // the end of a run
+  pick() { tone(880, 0.05, 'triangle', 0.05); },
+  no() { tone(196, 0.14, 'sine', 0.08); },
+  undo() { knock(700, 0.3); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.09, i * 0.12)); },
+  lose() { [523, 466, 392].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, i * 0.16)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved progress, and the series' shared map ------------------------------------------------------
+let saved = { niveaux: [], tuto: false, played: false };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('fanorona-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('fanorona-stars', JSON.stringify(saved)); } catch (e) {} }
+function played(key, field) { try { return !!JSON.parse(localStorage.getItem(key) || '{}')[field]; } catch (e) { return false; } }
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const MENU = {
+  two: { x: 724, y: 182, w: 250, h: 56, label: 'À deux' }, cpu: { x: 986, y: 182, w: 250, h: 56, label: 'Contre l\'ordinateur' },
+  lv: [0, 1, 2].map(i => ({ x: 724 + i * 175, y: 296, w: 162, h: 52, label: R.LEVELS[i] })),
+  play: { x: 724, y: 380, w: 512, h: 64, label: 'Jouer' },
+  tuto: { x: 724, y: 458, w: 250, h: 50, label: 'Partie d\'essai' }, rules: { x: 986, y: 458, w: 250, h: 50, label: 'Les règles' },
+};
+const BTN = {
+  stop: { x: 1100, y: 334, w: 136, h: 44, label: 'J\'arrête' },
+  undo: { x: 812, y: 404, w: 212, h: 54, label: 'Retour' }, again: { x: 1036, y: 404, w: 212, h: 54, label: 'Nouvelle partie' },
+  rules: { x: 812, y: 468, w: 212, h: 54, label: 'Les règles' }, menu: { x: 1036, y: 468, w: 212, h: 54, label: 'Menu' },
+  close: { x: 540, y: 600, w: 200, h: 54, label: 'J\'ai compris' },
+  endAgain: { x: 836, y: 616, w: 200, h: 54, label: 'Revanche' }, endMenu: { x: 1048, y: 616, w: 180, h: 54, label: 'Menu' },
+  tutoDone: { x: 832, y: 646, w: 260, h: 48, label: 'Aller au menu' },
+};
+function geo(cx = 399, cy = 360, sp = tune.spacing) { return { sp, x: cx - 4 * sp, y: cy - 2 * sp }; }
+const ptXY = (i, G) => [G.x + (i % 9) * G.sp, G.y + Math.floor(i / 9) * G.sp];
+function ptAt(x, y) { const G = geo(); let best = -1, bd = G.sp * 0.45; for (let i = 0; i < 45; i++) { const [px, py] = ptXY(i, G), d = Math.hypot(x - px, y - py); if (d < bd) { bd = d; best = i; } } return best; }
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state, setup = { cpu: true, level: 0 };
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', g: null, cpu: true, level: 0, history: [], sel: -1, choose: null, anim: null, gone: [], queue: null, aiT: 0, phase: 'play', endT: 0, hover: -1, cur: 22, showRules: false, tuto: null, winner: -1, taken: [[], []], note: '', runEnd: 0 };
+}
+function startGame(cpu, level) {
+  state.g = R.newGame(); state.cpu = cpu; state.level = level;
+  Object.assign(state, { history: [], sel: -1, choose: null, anim: null, gone: [], queue: null, aiT: 0, phase: 'play', endT: 0, hover: -1, cur: 31, showRules: false, tuto: null, winner: -1, taken: [[], []], note: '', runEnd: 0 });
+  seed = (Number(params.get('seed')) || CONFIG.seed) * 419 + level * 43;
+  events.push({ type: 'start', cpu, level: R.LEVELS[level] });
+}
+const P = (r, c) => r * 9 + c;
+// The guided first game on a nearly empty board: an approach, the computer's step, a withdrawal, a run that goes on, then a stop.
+const TUTO = [
+  { who: 0, from: P(3, 2), to: P(2, 2), kind: 'A', say: 'Approche-toi d\'une pierre de l\'autre : toute la file derrière elle est prise ! Touche ta pierre, puis le point montré.' },
+  { who: 1, from: P(0, 8), to: P(0, 7), kind: 'P', say: 'L\'ordinateur joue…' },
+  { who: 0, from: P(3, 6), to: P(3, 5), kind: 'W', say: 'Éloigne-toi d\'une pierre de l\'autre : la file que tu quittes est prise aussi.' },
+  { who: 0, from: P(3, 5), to: P(2, 5), kind: 'A', say: 'Ta pierre peut continuer, mais pas dans la même direction ni sur un point déjà visité. Monte !' },
+  { who: 0, stop: true, say: 'Tu pourrais encore prendre, ou t\'arrêter : touche « J\'arrête ».' },
+];
+function startTuto() {
+  startGame(true, 0);
+  const b = state.g.board; b.fill(-1);
+  for (const [r, c] of [[3, 2], [3, 6], [4, 0]]) b[P(r, c)] = 0;
+  for (const [r, c] of [[1, 2], [0, 2], [3, 7], [3, 8], [1, 5], [2, 7], [0, 8]]) b[P(r, c)] = 1;
+  state.cur = P(3, 2);
+  state.tuto = { step: 0, done: false, t: 0, nudge: 0 };
+  events.push({ type: 'tutorial' });
+}
+const humanTurn = () => !state.cpu || state.g.turn === 0;
+const busy = () => !!state.anim;
+// Starts one step: the rules play it on a copy at once; the board shows the slide, the line shaking, then each stone leaving.
+function startStep(s) {
+  const g = state.g, after = R.clone(g); R.step(after, s);
+  state.anim = { s, before: g.board.slice(), after, who: g.turn, t: 0, k: 0, mode: 'slide' };
+  state.sel = -1; state.choose = null; state.note = ''; state.aiT = 0; sfx.slide();
+  events.push({ type: s.kind === 'P' ? 'move' : 'take', who: g.turn, from: s.from, to: s.to, kind: s.kind, caps: s.caps.length });
+}
+function finishStep() {
+  const a = state.anim; state.g = a.after; state.anim = null;
+  const g = state.g;
+  if (state.tuto && !state.tuto.done) nextTuto();
+  if (g.chain) { if (humanTurn()) state.sel = g.chain.pos; }
+  else afterTurn(a.who, a.s.kind !== 'P');
+}
+// The turn has passed (the rules ended it, or the player stopped).
+function afterTurn(who, captured) {
+  const g = state.g; state.queue = null; state.sel = -1; state.choose = null;
+  if (captured) { sfx.end(); state.runEnd = 0.8; }
+  if (g.winner >= 0 && !state.tuto) {
+    state.phase = 'over'; state.endT = 0; state.winner = g.winner;
+    saved.played = true; if (state.cpu && g.winner === 0) saved.niveaux[state.level] = 1; save(); state.score = saved.niveaux.filter(Boolean).length;
+    (g.winner === 0 || (!state.cpu && g.winner < 2)) ? sfx.win() : sfx.lose();
+    events.push({ type: 'end', winner: g.winner, reason: g.reason });
+  }
+  void who;
+}
+function stopRun() {
+  const g = state.g; if (!g.chain || busy()) { sfx.no(); return; }
+  const who = g.turn; R.stop(g); events.push({ type: 'stop', who });
+  if (state.tuto && !state.tuto.done) nextTuto();
+  afterTurn(who, true);
+}
+function undo() {
+  if (!state.history.length || state.tuto || busy()) { sfx.no(); return; }
+  const h = state.history.pop(); state.g = h.g; state.taken = h.taken; state.sel = -1; state.choose = null; state.queue = null; state.phase = 'play'; state.aiT = 0; state.note = ''; state.endT = 0; sfx.undo();
+}
+function humanAct(i) {
+  const g = state.g;
+  if (state.phase !== 'play' || busy() || i < 0) return;
+  const tu = state.tuto;
+  if (tu) { const st = TUTO[tu.step]; if (!st || st.who !== 0 || st.stop || (i !== st.from && i !== st.to)) { sfx.no(); tu.nudge = 0.4; return; } }
+  else if (!humanTurn()) return;
+  const legal = R.steps(g);
+  // choosing which line to take
+  if (state.choose) { const s = state.choose.find(x => x.caps.includes(i)); if (s) { startStep(s); return; } }
+  if (!g.chain && g.board[i] === g.turn) {
+    if (legal.some(s => s.from === i)) { state.sel = i; state.choose = null; sfx.pick(); }
+    else { sfx.no(); state.note = legal[0] && legal[0].kind !== 'P' ? 'La prise est obligatoire : joue une pierre qui brille.' : 'Cette pierre ne peut pas bouger.'; }
+    return;
+  }
+  const opts = legal.filter(s => s.from === state.sel && s.to === i);
+  if (!opts.length) { sfx.no(); if (g.chain) state.note = 'Ta pierre ne peut aller que sur un point qui prend encore, sans répéter la direction ni repasser.'; return; }
+  if (!g.chain) state.history.push({ g: R.clone(g), taken: state.taken.map(t => t.slice()) });
+  if (opts.length === 1) startStep(opts[0]);
+  else { state.choose = opts; state.note = 'Ce coup prend des deux côtés : touche une pierre de la file à prendre (1 : approche, 2 : éloignement).'; sfx.pick(); }
+}
+function nextTuto() { const tu = state.tuto; tu.step++; tu.t = 0; state.aiT = 0; if (tu.step >= TUTO.length) { tu.done = true; state.phase = 'tutodone'; saved.tuto = true; save(); } }
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (inside(ev, MENU.two)) { setup.cpu = false; sfx.tap(); }
+        else if (inside(ev, MENU.cpu)) { setup.cpu = true; sfx.tap(); }
+        else if (inside(ev, MENU.play)) { startGame(setup.cpu, setup.level); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.tuto)) { startTuto(); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.rules)) { state.showRules = true; sfx.tap(); }
+        else MENU.lv.forEach((b, i) => { if (setup.cpu && inside(ev, b)) { setup.level = i; sfx.tap(); } });
+      }
+      if (pressed('Enter') || pressed('Space')) { if (!saved.tuto) startTuto(); else startGame(setup.cpu, setup.level); scene = 'play'; }
+    },
+    draw() { drawMenu(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      const tu = state.tuto, g = state.g;
+      if (tu) { tu.t += dt; if (tu.nudge) tu.nudge = Math.max(0, tu.nudge - dt); }
+      if (state.phase === 'over') state.endT += dt;
+      if (state.runEnd) state.runEnd = Math.max(0, state.runEnd - dt);
+      for (const p of state.gone) p.t += dt / 0.5; state.gone = state.gone.filter(p => p.t < 1);
+      // one step: slide, the line shakes, then each stone leaves
+      const a = state.anim;
+      if (a && !state.showRules) {
+        a.t += dt;
+        if (a.mode === 'slide' && a.t >= tune.slide_time) { a.t = 0; a.mode = a.s.caps.length ? 'shake' : 'done'; if (a.s.caps.length) sfx.shake(); }
+        else if (a.mode === 'shake' && a.t >= tune.shake_time) { a.t = 0; a.mode = 'take'; }
+        else if (a.mode === 'take' && a.t >= tune.take_time) {
+          a.t = 0; const i = a.s.caps[a.k]; state.gone.push({ i, v: a.before[i], t: 0 }); state.taken[a.who].push(a.before[i]); a.k++; sfx.take(a.k);
+          if (a.k >= a.s.caps.length) a.mode = 'done';
+        }
+        else if (a.mode === 'done' && a.t >= 0.08) finishStep();
+      }
+      // the computer: its whole turn is chosen at once, then played step by step
+      if (state.phase === 'play' && !busy() && !state.showRules) {
+        if (tu && !tu.done && TUTO[tu.step] && TUTO[tu.step].who === 1) { state.aiT += dt; if (state.aiT >= tune.ai_delay * 1.4) { const st = TUTO[tu.step]; startStep(R.steps(g).find(s => s.from === st.from && s.to === st.to && s.kind === st.kind)); } }
+        else if (!tu && state.cpu && g.turn === 1 && g.winner < 0) {
+          state.aiT += dt;
+          if (!state.queue && state.aiT >= tune.ai_delay) state.queue = R.MOVERS[state.level](g, rng).slice();
+          if (state.queue && state.aiT >= (g.chain ? tune.chain_delay : tune.ai_delay)) {
+            if (state.queue.length) startStep(state.queue.shift());
+            else stopRun();
+          }
+        }
+      }
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind === 'move') { state.hover = state.phase === 'play' && humanTurn() ? ptAt(ev.x, ev.y) : -1; continue; }
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (tu && tu.done) { if (inside(ev, BTN.tutoDone)) { scene = 'title'; sfx.tap(); } continue; }
+        if (state.phase === 'over' && state.endT > tune.end_delay) {
+          if (inside(ev, BTN.endAgain)) { startGame(state.cpu, state.level); sfx.tap(); }
+          else if (inside(ev, BTN.endMenu)) { scene = 'title'; sfx.tap(); }
+          continue;
+        }
+        if (g.chain && humanTurn() && !busy() && inside(ev, BTN.stop)) { if (!tu || TUTO[tu.step].stop) stopRun(); else { sfx.no(); tu.nudge = 0.4; } }
+        else if (inside(ev, BTN.undo)) undo();
+        else if (inside(ev, BTN.again)) { if (tu) startTuto(); else startGame(state.cpu, state.level); sfx.tap(); }
+        else if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); }
+        else if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); }
+        else { const i = ptAt(ev.x, ev.y); if (i >= 0) { state.cur = i; humanAct(i); } }
+      }
+      if (scene !== 'play') return;
+      const mv = (dr, dc) => { const n = R.at(state.cur, dr, dc); if (n >= 0) state.cur = n; };
+      if (pressed('ArrowLeft')) mv(0, -1);
+      if (pressed('ArrowRight')) mv(0, 1);
+      if (pressed('ArrowUp')) mv(-1, 0);
+      if (pressed('ArrowDown')) mv(1, 0);
+      if (state.choose && (pressed('Digit1') || pressed('Digit2'))) { const s = state.choose.find(x => x.kind === (pressed('Digit1') ? 'A' : 'W')); if (s) startStep(s); }
+      if (pressed('Space')) {
+        if (tu && tu.done) scene = 'title';
+        else if (tu && TUTO[tu.step] && TUTO[tu.step].who === 0) { const st = TUTO[tu.step]; if (st.stop) stopRun(); else humanAct(state.sel === st.from ? st.to : st.from); } // in the guided game, Space does what the hand shows
+        else humanAct(state.cur);
+      }
+      if (pressed('Enter')) { if (state.phase === 'over' && state.endT > tune.end_delay) startGame(state.cpu, state.level); else if (g.chain && humanTurn() && (!tu || (TUTO[tu.step] && TUTO[tu.step].stop))) stopRun(); }
+      if (pressed('KeyZ') || pressed('Backspace')) { if (state.choose) state.choose = null; else if (state.sel >= 0 && !g.chain) state.sel = -1; else undo(); }
+      if (pressed('Escape')) { if (state.showRules) state.showRules = false; else if (state.choose) state.choose = null; else if (state.sel >= 0 && !g.chain) state.sel = -1; else scene = 'title'; }
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: a dark plank with the lines cut in, and flat stones of limestone and slate --------------------
+function drawTable() {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#e9dcc4'); g.addColorStop(1, '#dccaa9');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(120,85,50,0.07)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+function plank(x, y, w, h, k = 1) {
+  ctx.save(); ctx.shadowColor = 'rgba(40,25,15,0.45)'; ctx.shadowBlur = CHEAP ? 0 : 20 * k; ctx.shadowOffsetY = 10 * k;
+  rrect(x, y, w, h, 22 * k); ctx.fillStyle = '#5b3a22'; ctx.fill(); ctx.restore();
+  const g = ctx.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, '#7a4f2e'); g.addColorStop(0.5, '#6b4428'); g.addColorStop(1, '#5c3a22');
+  rrect(x + 10 * k, y + 10 * k, w - 20 * k, h - 20 * k, 14 * k); ctx.fillStyle = g; ctx.fill();
+  ctx.save(); rrect(x + 10 * k, y + 10 * k, w - 20 * k, h - 20 * k, 14 * k); ctx.clip(); ctx.strokeStyle = 'rgba(40,22,10,0.18)'; ctx.lineWidth = 1.5 * k;
+  for (let i = 0; i < 16; i++) { const yy = y + 20 * k + i * (h / 16); ctx.beginPath(); ctx.moveTo(x, yy); ctx.bezierCurveTo(x + w * 0.3, yy + 12 * k * Math.sin(i), x + w * 0.6, yy - 10 * k * Math.cos(i), x + w, yy + 6 * k); ctx.stroke(); }
+  ctx.restore();
+  ctx.fillStyle = 'rgba(30,16,8,0.35)'; // a carved band of small triangles along the long edges
+  for (let px = x + 30 * k; px < x + w - 20 * k; px += 20 * k) { for (const [py, s] of [[y + 4 * k, 1], [y + h - 4 * k, -1]]) { ctx.beginPath(); ctx.moveTo(px - 6 * k, py); ctx.lineTo(px + 6 * k, py); ctx.lineTo(px, py + 6 * k * s); ctx.closePath(); ctx.fill(); } }
+  rrect(x + 10 * k, y + 10 * k, w - 20 * k, h - 20 * k, 14 * k); ctx.strokeStyle = 'rgba(240,200,150,0.25)'; ctx.lineWidth = 2 * k; ctx.stroke();
+}
+function grooves(G, k = 1, cols = 9, rows = 5) { // every line of the board cut into the wood: a dark groove and a lit edge
+  const segs = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    if (c + 1 < cols) segs.push([r, c, r, c + 1]);
+    if (r + 1 < rows) segs.push([r, c, r + 1, c]);
+    if ((r + c) % 2 === 0) { if (r + 1 < rows && c + 1 < cols) segs.push([r, c, r + 1, c + 1]); if (r + 1 < rows && c > 0) segs.push([r, c, r + 1, c - 1]); }
+  }
+  ctx.lineCap = 'round';
+  for (const [col, w, off] of [['rgba(255,220,170,0.18)', 5 * k, 1.5 * k], ['#2e1b0e', 5 * k, 0]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
+    for (const [r1, c1, r2, c2] of segs) { ctx.moveTo(G.x + c1 * G.sp + off, G.y + r1 * G.sp + off); ctx.lineTo(G.x + c2 * G.sp + off, G.y + r2 * G.sp + off); }
+    ctx.stroke();
+  }
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { ctx.fillStyle = 'rgba(20,10,4,0.6)'; ctx.beginPath(); ctx.ellipse(G.x + c * G.sp, G.y + r * G.sp + 1, G.sp * 0.2, G.sp * 0.16, 0, 0, Math.PI * 2); ctx.fill(); }
+}
+function stone(x, y, r, who, opts = {}) { // a flat stone: a thick edge and a softly lit top
+  const P0 = PLAYERS[who], lift = opts.lift || 0;
+  ctx.save(); if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x + 2, y + r * 0.42 + lift * 0.3, r * 1.02, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x, y + r * 0.18 - lift, r, r * 0.8, 0, 0, Math.PI * 2); ctx.fillStyle = P0.edge; ctx.fill();
+  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35 - lift, r * 0.1, x, y - lift, r);
+  g.addColorStop(0, P0.light); g.addColorStop(0.7, P0.mid); g.addColorStop(1, P0.dark);
+  ctx.beginPath(); ctx.ellipse(x, y - lift, r, r * 0.8, 0, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = who ? 'rgba(255,255,255,0.12)' : 'rgba(120,100,70,0.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(x, y - lift, r * 0.62, r * 0.47, 0, 0, Math.PI * 2); ctx.stroke();
+  if (opts.ring) { ctx.strokeStyle = opts.ring; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(x, y - lift, r + 4, r * 0.8 + 4, 0, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+}
+function drawBoard(G) {
+  const g = state.g, a = state.anim, r = G.sp * 0.33, me = humanTurn() && state.phase === 'play' && !a && !state.queue;
+  plank(G.x - 55, G.y - 55, 8 * G.sp + 110, 4 * G.sp + 110);
+  grooves(G);
+  const legal = me && g.winner < 0 ? R.steps(g) : [];
+  const must = !g.chain && legal.length && legal[0].kind !== 'P' ? [...new Set(legal.map(s => s.from))] : [];
+  // the run so far: a golden path through the points already visited, each with a small mark
+  const ch = a ? (a.after.chain || null) : g.chain;
+  const visited = ch ? ch.visited : a && a.s.kind !== 'P' ? [a.s.from, a.s.to] : [];
+  if (visited.length > 1) {
+    ctx.save(); ctx.strokeStyle = 'rgba(255,205,110,0.8)'; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; if (!CHEAP) { ctx.shadowColor = 'rgba(255,200,90,0.9)'; ctx.shadowBlur = 10; }
+    ctx.beginPath(); visited.forEach((i, k) => { const [x, y] = ptXY(i, G); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); ctx.restore();
+    for (const i of visited.slice(0, -1)) { const [x, y] = ptXY(i, G); ctx.strokeStyle = 'rgba(255,215,130,0.95)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(x - 7, y - 7); ctx.lineTo(x + 7, y + 7); ctx.moveTo(x + 7, y - 7); ctx.lineTo(x - 7, y + 7); ctx.stroke(); }
+  }
+  // where the chosen stone may go, and the line each target would take
+  const sel = g.chain ? g.chain.pos : state.sel, mine = sel >= 0 ? legal.filter(s => s.from === sel) : [];
+  const shown = state.choose ? state.choose : state.hover >= 0 && mine.some(s => s.to === state.hover) ? mine.filter(s => s.to === state.hover) : [];
+  const threat = new Map(); shown.forEach((s, k) => s.caps.forEach(c => threat.set(c, state.choose ? k + 1 : 0)));
+  for (const t of new Set(mine.map(s => s.to))) { const [x, y] = ptXY(t, G); ctx.fillStyle = 'rgba(255,215,130,0.5)'; ctx.beginPath(); ctx.arc(x, y, r * 0.55, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = 'rgba(255,230,160,0.95)'; ctx.lineWidth = 2; ctx.stroke(); }
+  // the stones; during a step, the moving stone slides and the taken line shakes, then leaves one stone at a time
+  const b = a ? a.before.slice() : g.board;
+  if (a) { b[a.s.from] = -1; for (let k = 0; k < a.k; k++) b[a.s.caps[k]] = -1; }
+  const shaking = a && (a.mode === 'shake' || a.mode === 'take') ? a.s.caps : [];
+  for (let i = 0; i < 45; i++) {
+    const v = b[i]; if (v < 0) continue;
+    let [x, y] = ptXY(i, G);
+    if (shaking.includes(i)) x += Math.sin(state.t * 40 + i) * 2.5;
+    const glow = must.includes(i) && sel !== i ? 0.5 + 0.5 * Math.sin(state.t * 5) : 0;
+    if (glow) { ctx.fillStyle = `rgba(255,205,110,${0.25 + 0.35 * glow})`; ctx.beginPath(); ctx.arc(x, y, r + 8, 0, Math.PI * 2); ctx.fill(); }
+    const ring = i === sel ? '#ffd27a' : threat.has(i) || shaking.includes(i) ? 'rgba(225,80,60,0.95)' : null;
+    stone(x, y, r, v, { ring, lift: i === sel ? 6 : 0 });
+    if (state.choose && threat.has(i)) { const n = threat.get(i); rrect(x + r - 4, y - r - 14, 20, 20, 5); ctx.fillStyle = '#c4553a'; ctx.fill(); text(String(n), x + r + 6, y - r - 4, 13, '#fff6e6', 'center', 800); }
+  }
+  if (a) { const [x0, y0] = ptXY(a.s.from, G), [x1, y1] = ptXY(a.s.to, G), f = a.mode === 'slide' ? Math.min(1, a.t / tune.slide_time) : 1, e = f * (2 - f); stone(x0 + (x1 - x0) * e, y0 + (y1 - y0) * e, r, a.before[a.s.from], { lift: Math.sin(f * Math.PI) * 6 }); }
+  for (const p of state.gone) { const [x, y] = ptXY(p.i, G); stone(x + p.t * 16, y - p.t * 40, r, p.v, { alpha: 1 - p.t }); }
+  // the keyboard cursor
+  if (me && !state.tuto) { const [x, y] = ptXY(state.cur, G); ctx.save(); ctx.setLineDash([5, 5]); ctx.lineDashOffset = -state.t * 16; ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, r + 9, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  return must;
+}
+function hand(x, y, t) { // a paper hand pointing down at (x, y)
+  const bob = Math.sin(t * 6) * 6;
+  ctx.save(); ctx.translate(x + 6, y - 18 - bob);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 5; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#f6e6cc'; ctx.strokeStyle = '#8a6a48'; ctx.lineWidth = 1.5;
+  rrect(-12, -62, 34, 30, 9); ctx.fill(); ctx.shadowColor = 'transparent'; ctx.stroke();
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 3; rrect(-12, -38, 11, 38, 5.5); ctx.fill(); ctx.restore(); rrect(-12, -38, 11, 38, 5.5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(2, -40); ctx.lineTo(2, -52); ctx.moveTo(11, -40); ctx.lineTo(11, -52); ctx.stroke();
+  ctx.fillStyle = '#c4553a'; rrect(-14, -72, 38, 10, 3); ctx.fill();
+  ctx.restore();
+}
+function button(b, fill = PAPER, enabled = true, on = false) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.55;
+  paperCard(b.x, b.y, b.w, b.h, 12, on ? '#fff3bf' : fill, enabled ? 3 : 1); ctx.restore();
+  if (on) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 10); ctx.strokeStyle = '#c4553a'; ctx.lineWidth = 3; ctx.stroke(); }
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 16 ? 18 : 20, enabled ? INK : MUTED, 'center', 700);
+}
+function playerName(i) { return state.cpu ? (i === 0 ? 'Toi' : `L'ordinateur · ${R.LEVELS[state.level]}`) : `Joueur ${PLAYERS[i].name}`; }
+function playerCard(i, x, y) {
+  const g = state.g, a = state.anim, active = state.phase === 'play' && (a ? a.who === i : g.turn === i);
+  paperCard(x, y, 436, 92, 14, active ? '#fff6dc' : PAPER, active ? 5 : 2);
+  if (active) { rrect(x + 2, y + 2, 432, 88, 12); ctx.strokeStyle = '#b8862f'; ctx.lineWidth = 3; ctx.stroke(); }
+  stone(x + 40, y + 46, 20, i);
+  text(playerName(i), x + 72, y + 30, 20, INK, 'left', 700, SERIF);
+  const tk = state.taken[i];
+  if (tk.length) tk.forEach((v, k) => stone(x + 80 + (k % 22) * 13, y + 64, 6, v));
+  else text(state.cpu && i === 1 && active ? 'réfléchit…' : 'aucune pierre prise', x + 72, y + 64, 15, MUTED, 'left', 700);
+  text(String(tk.length), x + 418, y + 40, 36, INK, 'right', 700, SERIF);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  const G = geo(), g = state.g, tu = state.tuto, a = state.anim;
+  const must = drawBoard(G);
+  const side = i => state.cpu ? (i === 0 ? 'Tes pierres de calcaire' : 'Les pierres d\'ardoise de l\'ordinateur') : `Pierres de ${PLAYERS[i].name.toLowerCase()}`;
+  text(side(1), 399, G.y - 80, 17, INK, 'center', 700, SERIF); text(side(0), 399, G.y + 4 * G.sp + 80, 17, INK, 'center', 700, SERIF);
+  text(TITLE, 812, 36, 28, INK, 'left', 700, SERIF);
+  text(tu ? 'Partie d\'essai' : 'pierres prises', 1248, 38, 16, MUTED, 'right', 700);
+  playerCard(0, 812, 70); playerCard(1, 812, 172);
+  // the paper tag that says what to do now
+  const me = humanTurn() && !a && !state.queue;
+  const tag = a ? ({ A: 'APPROCHE', W: 'ÉLOIGNEMENT', P: 'AVANCE' })[a.s.kind] : state.choose ? 'CHOIX' : g.chain ? 'SUITE' : must.length ? 'PRISE' : 'AVANCE';
+  const say = state.phase !== 'play' ? '' : a ? (a.s.kind === 'A' ? `Approche : ${a.s.caps.length} pierre${a.s.caps.length > 1 ? 's' : ''} prise${a.s.caps.length > 1 ? 's' : ''} !` : a.s.kind === 'W' ? `Éloignement : ${a.s.caps.length} pierre${a.s.caps.length > 1 ? 's' : ''} prise${a.s.caps.length > 1 ? 's' : ''} !` : '')
+    : state.note ? state.note : !me ? '' : g.chain ? 'Continue : touche un point doré, ou arrête-toi.' : must.length ? (state.sel >= 0 ? 'Touche un point doré : la file entourée sera prise.' : 'La prise est obligatoire : touche une pierre qui brille.') : state.sel >= 0 ? 'Touche un point voisin libre.' : state.cpu ? 'Touche une de tes pierres, puis un point voisin libre.' : `${playerName(g.turn)} : à toi de jouer.`;
+  const stopOn = g.chain && me && state.phase === 'play';
+  paperCard(812, 284, 436, 104, 12, stopOn || state.choose ? '#fff0dc' : PAPER, 2);
+  if (state.phase === 'play') { rrect(830, 296, 130, 28, 6); ctx.fillStyle = '#c4553a'; ctx.fill(); text(tag, 895, 311, 14, '#fff6e6', 'center', 800); }
+  wrapText(say, 830, 344, stopOn ? 258 : 400, stopOn ? 15 : 16, INK, 600);
+  if (stopOn) button(BTN.stop, '#d3f9d8');
+  button(BTN.undo, PAPER, !tu && state.history.length > 0 && !a); button(BTN.again); button(BTN.rules); button(BTN.menu);
+  if (!tu && !(state.phase === 'over' && state.endT > tune.end_delay)) {
+    text('Clavier : flèches · Espace choisit · Entrée arrête', 812, 548, 15, MUTED, 'left', 600);
+    text('Astuce : avant de bouger, regarde devant ET derrière', 812, 576, 15, MUTED, 'left', 600);
+    text('ta pierre : les deux côtés peuvent prendre.', 812, 598, 15, MUTED, 'left', 600);
+  }
+  if (tu) drawTuto(G);
+  if (state.phase === 'over' && state.endT > tune.end_delay && !tu) {
+    const w = state.winner;
+    paperCard(812, 528, 436, 180, 16, '#fff9db', 6);
+    const title = w === 2 ? 'Match nul !' : state.cpu ? (w === 0 ? 'Tu as gagné !' : 'L\'ordinateur gagne') : `${PLAYERS[w].name} gagne !`;
+    text(title, 834, 562, 26, INK, 'left', 700, SERIF);
+    const why = { none: 'L\'autre n\'a plus de pierre.', blocked: 'L\'autre ne peut plus bouger.', quiet: `${R.QUIET} tours de suite sans prise.` }[g.reason] || '';
+    text(why, 834, 596, 17, MUTED, 'left', 700);
+    button(BTN.endAgain, '#d3f9d8'); button(BTN.endMenu);
+  }
+  if (state.showRules) drawRules();
+}
+function drawTuto(G) {
+  const tu = state.tuto, s = TUTO[tu.step];
+  paperCard(812, 536, 436, 168, 14, '#fff9db', 6);
+  if (tu.done) {
+    const y2 = wrapText('Bravo, tu sais jouer !', 832, 562, 396, 20, INK, 700, SERIF);
+    wrapText('La prise est obligatoire. Tu peux t\'arrêter quand tu veux avec « J\'arrête ».', 832, y2, 396, 16, INK, 600);
+    button(BTN.tutoDone, '#d3f9d8');
+    return;
+  }
+  wrapText(s.say, 832, 566, 396, 16, INK, 700);
+  if (s.who === 0 && !busy()) {
+    const shake = tu.nudge ? Math.sin(tu.nudge * 60) * 6 : 0;
+    if (s.stop) hand(BTN.stop.x + BTN.stop.w / 2 + shake, BTN.stop.y + 6, state.t);
+    else { const sel = state.g.chain ? state.g.chain.pos : state.sel, [x, y] = ptXY(sel === s.from ? s.to : s.from, G); hand(x + shake, y - G.sp * 0.15, state.t); }
+  }
+}
+// A small board for the rules: n by m points, stones, a golden move arrow and the taken line ringed red.
+function miniBoard(x, y, sp, cols, rows, stones, moves, takes) {
+  ctx.save(); rrect(x - 26, y - 26, (cols - 1) * sp + 52, (rows - 1) * sp + 52, 10); ctx.fillStyle = '#6b4428'; ctx.fill(); ctx.restore();
+  const G = { x, y, sp };
+  grooves(G, 0.6, cols, rows);
+  for (const [[r1, c1], [r2, c2]] of moves) {
+    const x1 = x + c1 * sp, y1 = y + r1 * sp, x2 = x + c2 * sp, y2 = y + r2 * sp, ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.save(); ctx.strokeStyle = 'rgba(255,205,110,0.95)'; ctx.fillStyle = 'rgba(255,205,110,0.95)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2 - Math.cos(ang) * 8, y2 - Math.sin(ang) * 8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x2 + Math.cos(ang + 2.5) * 11, y2 + Math.sin(ang + 2.5) * 11); ctx.lineTo(x2 + Math.cos(ang - 2.5) * 11, y2 + Math.sin(ang - 2.5) * 11); ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  for (const [[r, c], v] of stones) stone(x + c * sp, y + r * sp, sp * 0.3, v, { ring: takes.some(([tr, tc]) => tr === r && tc === c) ? 'rgba(225,80,60,0.95)' : null });
+}
+function drawRules() {
+  ctx.fillStyle = 'rgba(40,25,15,0.55)'; ctx.fillRect(0, 0, W, H);
+  paperCard(140, 70, 1000, 610, 18, PAPER, 8);
+  text('Les règles du Fanorona', 640, 112, 30, INK, 'center', 700, SERIF);
+  const panels = [
+    { stones: [[[2, 0], 0], [[2, 2], 1], [[2, 3], 1]], moves: [[[2, 0], [2, 1]]], takes: [[2, 2], [2, 3]], t: '1. Prendre en approchant', l1: 'Avance vers une pierre de l\'autre :', l2: 'toute sa file est prise.' },
+    { stones: [[[2, 2], 0], [[2, 1], 1], [[2, 0], 1]], moves: [[[2, 2], [2, 3]]], takes: [[2, 1], [2, 0]], t: '2. Prendre en s\'éloignant', l1: 'Recule loin d\'une pierre de l\'autre :', l2: 'la file que tu quittes est prise.' },
+    { stones: [[[3, 0], 0]], moves: [[[3, 0], [3, 1]], [[3, 1], [2, 2]], [[2, 2], [2, 3]]], takes: [], t: '3. Continue en zigzag', l1: 'Après une prise, la même pierre reprend :', l2: 'jamais la même direction ni le même point.' },
+  ];
+  panels.forEach((p, i) => {
+    const x = 190 + i * 310, y = 150;
+    paperCard(x, y, 280, 370, 12, '#f6ecd8', 2);
+    miniBoard(x + 50, y + 50, 60, 4, 4, p.stones, p.moves, p.takes);
+    text(p.t, x + 140, y + 290, 18, INK, 'center', 700, SERIF);
+    text(p.l1, x + 140, y + 322, 14, INK, 'center', 600); text(p.l2, x + 140, y + 344, 14, INK, 'center', 600);
+  });
+  text('La prise est obligatoire au premier pas. On gagne en prenant toutes les pierres de l\'autre.', 640, 556, 16, MUTED, 'center', 700);
+  button(BTN.close, '#d3f9d8');
+}
+// ---- The menu: the series' paper world map and the game's origin card ----------------------------------
+const CONTINENTS = [
+  [[.05, .15], [.18, .08], [.3, .1], [.33, .2], [.27, .3], [.24, .42], [.2, .45], [.14, .35], [.07, .3]],
+  [[.24, .48], [.31, .52], [.34, .62], [.3, .8], [.27, .9], [.24, .78], [.22, .6]],
+  [[.44, .14], [.52, .1], [.58, .14], [.56, .24], [.5, .3], [.45, .28], [.43, .22]],
+  [[.44, .34], [.52, .32], [.6, .38], [.62, .5], [.58, .62], [.54, .76], [.5, .72], [.47, .56], [.42, .46]],
+  [[.58, .1], [.75, .06], [.92, .12], [.95, .24], [.86, .36], [.78, .44], [.7, .4], [.63, .34], [.58, .24]],
+  [[.8, .66], [.9, .64], [.93, .74], [.85, .8], [.79, .74]],
+  [[.612, .63], [.632, .615], [.638, .7], [.62, .72]],
+];
+const PINS = [
+  { name: 'France', game: 'Pipopipette', at: [.475, .22], left: true, lit: () => played('pipopipette-stars', 'france') },
+  { name: 'Paris', game: 'Dames', at: [.49, .175], lit: () => played('dames-stars', 'played') },
+  { name: 'Empire romain', game: 'Moulin', at: [.515, .27], lit: () => played('moulin-stars', 'played') },
+  { name: 'Afrique de l\'Ouest', game: 'Awalé', at: [.455, .46], left: true, lit: () => played('awale-stars', 'played') },
+  { name: 'Madagascar', game: 'Fanorona', at: [.632, .665], lit: () => saved.played, me: true },
+];
+const allSix = () => PINS.every(p => p.lit()) && played('morpion-geant-stars', 'played');
+function compass(x, y, r, lit) {
+  if (lit) { const g = ctx.createRadialGradient(x, y, 2, x, y, r * 2.2); g.addColorStop(0, 'rgba(255,200,80,0.75)'); g.addColorStop(1, 'rgba(255,200,80,0)'); ctx.fillStyle = g; ctx.fillRect(x - r * 2.2, y - r * 2.2, r * 4.4, r * 4.4); }
+  ctx.save(); ctx.translate(x, y);
+  for (let i = 0; i < 8; i++) { ctx.rotate(Math.PI / 4); const long = i % 2 === 0, l = long ? r : r * 0.6; ctx.beginPath(); ctx.moveTo(0, -l); ctx.lineTo(r * 0.18, 0); ctx.lineTo(-r * 0.18, 0); ctx.closePath(); ctx.fillStyle = lit ? (long ? GOLD : '#d98a2a') : (long ? '#c9b48e' : '#b09a74'); ctx.fill(); ctx.strokeStyle = 'rgba(80,55,30,0.6)'; ctx.lineWidth = 1; ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.15, 0, Math.PI * 2); ctx.fillStyle = '#6b4a2e'; ctx.fill();
+  ctx.restore();
+}
+function worldMap(x, y, w, h, forceAll = false) {
+  const full = forceAll || allSix();
+  paperCard(x, y, w, h, 10, full ? '#fbe7a8' : '#f3e6c8', 3);
+  ctx.save(); rrect(x, y, w, h, 10); ctx.clip();
+  ctx.fillStyle = full ? '#d6e6df' : '#cfdde0'; ctx.fillRect(x + 10, y + 10, w - 20, h - 20);
+  ctx.strokeStyle = 'rgba(80,110,130,0.2)'; ctx.lineWidth = 1; for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo(x, y + i * h / 6); ctx.lineTo(x + w, y + i * h / 6); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x + i * w / 6, y); ctx.lineTo(x + i * w / 6, y + h); ctx.stroke(); }
+  for (const poly of CONTINENTS) {
+    ctx.save(); ctx.shadowColor = full ? 'rgba(255,190,60,0.8)' : 'rgba(60,40,25,0.25)'; ctx.shadowBlur = CHEAP ? 0 : full ? 10 : 4; ctx.shadowOffsetY = full ? 0 : 2;
+    ctx.beginPath(); poly.forEach(([px, py], i) => { const X = x + 10 + px * (w - 20), Y = y + 10 + py * (h - 20); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.closePath();
+    ctx.fillStyle = full ? '#f2d58c' : '#e8d6ae'; ctx.fill(); ctx.restore(); ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+  ctx.restore();
+  if (full) { rrect(x + 3, y + 3, w - 6, h - 6, 9); ctx.strokeStyle = GOLD; ctx.lineWidth = 4; ctx.stroke(); }
+  for (const p of PINS) {
+    const X = x + 10 + p.at[0] * (w - 20), Y = y + 10 + p.at[1] * (h - 20), on = forceAll || (p.lit && p.lit());
+    if (on) { const g = ctx.createRadialGradient(X, Y, 2, X, Y, 26); g.addColorStop(0, 'rgba(255,200,80,0.8)'); g.addColorStop(1, 'rgba(255,200,80,0)'); ctx.fillStyle = g; ctx.fillRect(X - 26, Y - 26, 52, 52); }
+    ctx.strokeStyle = '#6b4a2e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - 16); ctx.stroke();
+    ctx.beginPath(); ctx.arc(X, Y - 20, 7, 0, Math.PI * 2); ctx.fillStyle = on ? GOLD : p.me ? '#c4553a' : '#d08a6a'; ctx.fill(); ctx.strokeStyle = 'rgba(60,30,10,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+    text(on ? `${p.name} · ${p.game}` : p.name, p.left ? X - 12 : X + 12, Y - 22, 13, INK, p.left ? 'right' : 'left', 700, SERIF);
+  }
+  const cx = x + 10 + 0.38 * (w - 20), cy = y + 10 + 0.66 * (h - 20), mg = forceAll || played('morpion-geant-stars', 'played');
+  compass(cx, cy, 24, mg);
+  text('Partout dans', cx + 30, cy - 8, 13, INK, 'left', 700, SERIF); text(mg ? 'le monde · Morpion' : 'le monde', cx + 30, cy + 8, 13, INK, 'left', 700, SERIF);
+  if (full) { rrect(x + w / 2 - 170, y + h - 44, 340, 30, 8); ctx.fillStyle = 'rgba(251,243,228,0.95)'; ctx.fill(); text('Les six Jeux du Monde sont joués !', x + w / 2, y + h - 29, 15, INK, 'center', 700, SERIF); }
+}
+function drawMenu() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Les Jeux du Monde', 360, 44, 18, MUTED, 'center', 700);
+  text(TITLE, 360, 76, 38, INK, 'center', 700, SERIF);
+  worldMap(40, 104, 640, 330);
+  paperCard(40, 450, 640, 250, 14, '#fbf3e4', 3);
+  text('D\'où vient ce jeu ?', 64, 480, 20, INK, 'left', 700, SERIF);
+  const fiche = [
+    'Le fanorona est le grand jeu traditionnel de Madagascar ; on y',
+    'joue depuis plusieurs siècles. Son plateau se trace sur une planche,',
+    'sur une pierre ou même dans le sable. On pense qu\'il est cousin de',
+    'l\'alquerque, un très vieux jeu de prise du monde arabe. Sa grande',
+    'idée : on prend en s\'approchant ou en s\'éloignant, et une seule',
+    'pierre peut vider une rangée entière en un tour.',
+  ];
+  fiche.forEach((l, i) => text(l, 64, 516 + i * 28, 16, '#5e4a33', 'left', 600));
+  paperCard(704, 104, 552, 596, 16, PAPER, 3);
+  text('Choisis ta partie', 724, 140, 24, INK, 'left', 700, SERIF);
+  button(MENU.two, PAPER, true, !setup.cpu); button(MENU.cpu, PAPER, true, setup.cpu);
+  text('Niveau de l\'ordinateur', 724, 274, 16, MUTED, 'left', 700);
+  MENU.lv.forEach((b, i) => button(b, PAPER, setup.cpu, setup.cpu && setup.level === i));
+  button(MENU.play, '#d3f9d8');
+  button(MENU.tuto, saved.tuto ? PAPER : '#fff3bf'); button(MENU.rules);
+  text('Tes victoires contre l\'ordinateur', 724, 560, 15, MUTED, 'left', 700);
+  R.LEVELS.forEach((n, l) => { const x = 760 + l * 170, y = 610; if (saved.niveaux[l]) stone(x, y, 18, 0, { ring: GOLD }); else { ctx.beginPath(); ctx.arc(x, y, 18, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(139,106,69,0.5)'; ctx.lineWidth = 1.5; ctx.stroke(); } text(n, x + 30, y, 15, INK, 'left', 700); });
+  if (!saved.tuto) text('Première fois ? Commence par la partie d\'essai.', 980, 676, 14, '#c4553a', 'center', 700);
+  if (state.showRules) drawRules();
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures du Fanorona', W / 2, 40, 34, INK, 'center', 700, SERIF);
+  const L = (s, x, y = 236) => text(s, x, y, 15, INK, 'center', 700, SERIF);
+  stone(100, 160, 34, 0); L('Pierre de calcaire', 100);
+  stone(250, 160, 34, 1); L('Pierre d\'ardoise', 250);
+  hand(400, 190, 0); L('La main de l\'essai', 400);
+  compass(560, 160, 38, true); L('La rose des vents', 560);
+  button({ x: 660, y: 140, w: 136, h: 44, label: 'J\'arrête' }, '#d3f9d8'); L('Le bouton J\'arrête', 728);
+  miniBoard(890, 100, 50, 5, 3, [[[1, 0], 0], [[1, 2], 1], [[1, 3], 1]], [[[1, 0], [1, 1]]], [[1, 2], [1, 3]]); L('Une approche', 990, 236);
+  ctx.save(); ctx.translate(0, 0); const G = geo(330, 450, 52); plank(G.x - 36, G.y - 36, 8 * G.sp + 72, 4 * G.sp + 72, 0.7); grooves(G, 0.7); const g0 = R.newGame(); for (let i = 0; i < 45; i++) if (g0.board[i] >= 0) { const [x, y] = ptXY(i, G); stone(x, y, 16, g0.board[i]); } ctx.restore();
+  L('Le plateau gravé au départ', 330, 620);
+  worldMap(720, 300, 520, 290, true); L('La carte, quand les six jeux sont joués', 980, 620);
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, MUTED, 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+startGame(params.get('mode') !== 'two', Math.max(0, Math.min(2, Number(params.get('level') || 1) - 1)));
+if (params.get('tuto') === '1' || (!saved.tuto && !params.get('scene'))) { startTuto(); scene = 'play'; } // the very first visit opens on the guided game
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>
