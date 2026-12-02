@@ -263,4 +263,16 @@ window.CATALOGUE = [
     etoilesCle: 'la-cellule-libre-stars',
     etoilesMot: ['donne gagnée', 'donnes gagnées'],
   },
+  {
+    titre: 'L\'Araignée',
+    dossier: 'l-araignee',
+    image: 'img/l-araignee.png',
+    pitch: 'Deux paquets, dix colonnes : range les cartes en suites du Roi à l\'As, et chaque suite complète s\'envole. À 1, 2 ou 4 enseignes, des donnes toutes prouvées gagnables, une donne du jour par niveau et un indice.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Jeu de cartes', 'Deux paquets', '3 niveaux'],
+    ajoute: '2026-12-02',
+    rubrique: 'Salon de cartes',
+    etoilesCle: 'l-araignee-stars',
+    etoilesMot: ['donne gagnée', 'donnes gagnées'],
+  },
 ];

@@ -1,6 +1,6 @@
 # Jeux
 
-22 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur et 2 jeux de cartes.
+23 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur et 3 jeux de cartes.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -60,6 +60,7 @@ Des jeux de cartes pour adultes, sur un feutre vert avec des cartes gravées à 
 |---|---|---|---|
 | <img src="img/la-patience.png" width="160" alt=""> | [La Patience](https://omtira.github.io/jeux/la-patience/) | La patience de toujours, sur feutre vert avec des cartes gravées à l'ancienne : 420 donnes toutes prouvées gagnables, une donne du jour, un retour illimité et un indice. | Souris, doigt ou clavier · adultes |
 | <img src="img/la-cellule-libre.png" width="160" alt=""> | [La Cellule libre](https://omtira.github.io/jeux/la-cellule-libre/) | Toutes les cartes sont visibles : avec 4 cellules et un peu d'avance, monte-les de l'As au Roi. 597 donnes toutes prouvées gagnables, une donne du jour et un indice. | Souris, doigt ou clavier · adultes |
+| <img src="img/l-araignee.png" width="160" alt=""> | [L'Araignée](https://omtira.github.io/jeux/l-araignee/) | Deux paquets, dix colonnes : range les cartes en suites du Roi à l'As, et chaque suite complète s'envole. À 1, 2 ou 4 enseignes, des donnes toutes prouvées gagnables, une donne du jour par niveau et un indice. | Souris, doigt ou clavier · adultes |
 
 ## Bon à savoir
 
