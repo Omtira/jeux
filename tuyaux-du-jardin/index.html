@@ -1,0 +1,539 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Un joueur de tout âge comprend-il seul comment l'eau passe, et a-t-il envie de faire le niveau suivant ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Les Tuyaux du Jardin</title>
+<meta name="description" content="Fais tourner les tuyaux de papier pour amener l’eau du puits jusqu’à chaque fleur. 15 niveaux en 3 jardins.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Les Tuyaux du Jardin">
+<meta property="og:description" content="Fais tourner les tuyaux de papier pour amener l’eau du puits jusqu’à chaque fleur. 15 niveaux en 3 jardins.">
+<meta property="og:url" content="https://omtira.github.io/jeux/tuyaux-du-jardin/">
+<meta property="og:image" content="https://omtira.github.io/jeux/tuyaux-du-jardin/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Les Tuyaux du Jardin">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/tuyaux-du-jardin/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #efe3cc; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="levels.js"></script>
+<script>
+'use strict';
+// Les Tuyaux du Jardin: turn paper pipes so the well's water reaches every flower.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Les Tuyaux du Jardin';
+const CONTROLS = ['Touche un tuyau pour le tourner', 'Clic droit : dans l\'autre sens', 'Retour, Recommencer, Indice'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; gameplay randomness reads this (the levels carry their own seeds)
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 23;
+function fx() { // cosmetic randomness only (petals, paper grain)
+  fxSeed = (fxSeed + 0x6D2B79F5) | 0;
+  let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = [];
+const { LEVELS, GARDENS, rot, flow, turnsTo, DIRS } = window.TUYAUX;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', KRAFT = '#c99a66', KRAFT_D = '#8b6a45', WATER = '#4dabf7';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align;
+  ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) { // a paper cut-out with a soft shadow
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.28)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+let click = null;
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('pointerdown', e => {
+  startAudio();
+  const r = canvas.getBoundingClientRect();
+  click = { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H, right: e.button === 2 };
+});
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: soft paper and water ----------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try {
+      const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+      const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+      out.connect(ac.destination); audio = { ac, out };
+    } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.015); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function rustle(dur, vol, freq) { // filtered noise: a sheet of paper turning
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  turn() { rustle(0.09, 0.35, 2400); tone(520, 0.05, 'triangle', 0.05); },
+  water() { for (let i = 0; i < 3; i++) tone(300 + i * 90, 0.12, 'sine', 0.06, i * 0.05); },
+  bloom(k) { tone([659, 784, 880, 1046][k % 4], 0.5, 'sine', 0.12); tone([659, 784, 880, 1046][k % 4] * 2, 0.3, 'sine', 0.03, 0.02); },
+  win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.6, 'sine', 0.12, i * 0.13)); },
+  undo() { rustle(0.07, 0.25, 1600); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Stars, kept between visits ------------------------------------------------------------
+let saved = { niveaux: [] };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('tuyaux-du-jardin-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('tuyaux-du-jardin-stars', JSON.stringify(saved)); } catch (e) {} }
+const starsOf = i => saved.niveaux[i] || 0;
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', level: 0, tiles: [], turns: 0, history: [], cursor: 0, phase: 'play', timer: 0,
+    flow: null, petals: [], earned: 0, hints: 0 };
+}
+const L = () => LEVELS[state.level];
+function loadLevel(i) {
+  state.level = i;
+  const lv = LEVELS[i];
+  state.tiles = lv.tiles.map(t => ({ ...t, vis: 0, waterK: 0, wetAt: -1, bloomed: false }));
+  state.turns = 0; state.history = []; state.phase = 'play'; state.timer = 0; state.petals = []; state.earned = 0; state.hints = 0;
+  state.cursor = lv.tiles.findIndex(t => t.kind === 'pipe');
+  refreshFlow(true);
+  events.push({ type: 'level', level: i + 1 });
+}
+function refreshFlow(silent = false) {
+  const f = flow(L(), state.tiles.map(t => t.mask));
+  const before = state.tiles.filter(t => t.wetAt >= 0).length;
+  state.tiles.forEach((t, i) => {
+    if (f.wet[i] && t.wetAt < 0) t.wetAt = state.t + f.dist[i] * tune.water_step;
+    if (!f.wet[i]) { t.wetAt = -1; }
+  });
+  if (!silent && state.tiles.filter(t => t.wetAt >= 0).length > before) sfx.water();
+  state.flow = f;
+  if (f.won && state.phase === 'play') {
+    state.phase = 'flowing'; state.timer = tune.win_pause + (Math.max(...f.dist) * tune.water_step);
+    const par = L().par;
+    state.earned = state.turns <= par ? 3 : state.turns <= Math.ceil(par * (1 + tune.star2_extra)) ? 2 : 1;
+    if (state.earned > starsOf(state.level)) { saved.niveaux[state.level] = state.earned; save(); }
+    state.score = saved.niveaux.filter(Boolean).length;
+    events.push({ type: 'win', level: state.level + 1, turns: state.turns, par, stars: state.earned });
+  }
+}
+function turn(i, dir = 1, counted = true) {
+  const t = state.tiles[i];
+  if (!t || t.kind !== 'pipe' || state.phase !== 'play') return;
+  state.history.push({ i, mask: t.mask });
+  t.mask = dir > 0 ? rot(t.mask) : rot(rot(rot(t.mask)));
+  t.vis = -dir * Math.PI / 2; // the drawing catches up with a quick quarter turn
+  if (counted) state.turns++;
+  sfx.turn(); state.cursor = i;
+  refreshFlow();
+}
+function undo() {
+  if (state.phase !== 'play' || !state.history.length) return;
+  const h = state.history.pop(), t = state.tiles[h.i];
+  t.vis = t.mask === rot(h.mask) ? Math.PI / 2 : -Math.PI / 2; t.mask = h.mask;
+  state.turns = Math.max(0, state.turns - 1); sfx.undo(); refreshFlow(true);
+}
+function hint() { // turn one wrong pipe into place, preferring one next to the water
+  if (state.phase !== 'play') return;
+  const wrong = state.tiles.map((t, i) => ({ t, i })).filter(({ t }) => t.kind === 'pipe' && turnsTo(t.mask, t.sol) > 0);
+  if (!wrong.length) return;
+  const n = L().n, nearWater = ({ i }) => DIRS.some(([, dx, dy]) => { const x = i % n + dx, y = Math.floor(i / n) + dy; return x >= 0 && y >= 0 && x < n && y < n && state.flow.wet[y * n + x]; });
+  const pick = wrong.find(nearWater) || wrong[0], t = pick.t;
+  state.history.push({ i: pick.i, mask: t.mask });
+  t.mask = t.sol; t.vis = -Math.PI / 2; state.hints++; state.cursor = pick.i; sfx.turn();
+  refreshFlow();
+}
+
+// ---- Layout -------------------------------------------------------------------------------------
+const BOARD = { x: 40, y: 92, w: 600, h: 600 };
+function geom() { const n = L().n, cell = Math.floor((BOARD.w - 40) / n); return { n, cell, ox: BOARD.x + (BOARD.w - cell * n) / 2, oy: BOARD.y + (BOARD.h - cell * n) / 2 }; }
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BTN = {
+  map: { x: 690, y: 92, w: 150, h: 52, label: 'Jardins' },
+  undo: { x: 690, y: 470, w: 175, h: 60, label: 'Retour' },
+  restart: { x: 877, y: 470, w: 175, h: 60, label: 'Recommencer' },
+  hint: { x: 1064, y: 470, w: 175, h: 60, label: 'Indice' },
+  next: { x: 690, y: 600, w: 260, h: 64, label: 'Niveau suivant' },
+  again: { x: 962, y: 600, w: 160, h: 64, label: 'Rejouer' },
+};
+function mapButtons() {
+  const out = [];
+  GARDENS.forEach((g, gi) => {
+    for (let k = 0; k < 5; k++) out.push({ lvl: gi * 5 + k, x: 110 + gi * 370 + k * 62, y: 410, w: 54, h: 70 });
+  });
+  return out;
+}
+
+// ---- Scenes ------------------------------------------------------------------------------------
+function animate(dt) {
+  state.t += dt;
+  for (const t of state.tiles) {
+    if (t.vis) { const s = Math.sign(t.vis) * Math.min(Math.abs(t.vis), (Math.PI / 2) * dt / tune.turn_time); t.vis -= s; if (Math.abs(t.vis) < 1e-3) t.vis = 0; }
+    const wet = t.wetAt >= 0 && state.t >= t.wetAt;
+    t.waterK = wet ? Math.min(1, t.waterK + dt / tune.water_fill) : Math.max(0, t.waterK - dt / tune.water_fill * 2);
+    if (t.kind === 'flower') {
+      if (t.waterK >= 1 && !t.bloomed) { t.bloomed = true; sfx.bloom(t.petal); petals(t); }
+      if (t.waterK <= 0) t.bloomed = false;
+    }
+  }
+  for (const p of state.petals) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 40 * dt; p.r += p.vr * dt; p.life -= dt; }
+  state.petals = state.petals.filter(p => p.life > 0);
+}
+function petals(t) {
+  const i = state.tiles.indexOf(t), { n, cell, ox, oy } = geom(), cx = ox + (i % n + 0.5) * cell, cy = oy + (Math.floor(i / n) + 0.5) * cell;
+  for (let k = 0; k < tune.petals; k++) { const a = fx() * Math.PI * 2, s = 40 + fx() * 90; state.petals.push({ x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 60, r: fx() * 6, vr: (fx() - 0.5) * 6, c: PETALS[t.petal % 4], life: 1 + fx() * 0.6 }); }
+}
+const scenes = {
+  figures: { update(dt) { state.t += dt; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      if (click) { const b = mapButtons().find(b => inside(click, b)); if (b) { loadLevel(b.lvl); scene = 'play'; sfx.tap(); } }
+      if (pressed('Enter') || pressed('Space')) { let i = 0; while (i < LEVELS.length - 1 && starsOf(i)) i++; loadLevel(i); scene = 'play'; }
+    },
+    draw() { drawMap(); },
+  },
+  play: {
+    update(dt) {
+      animate(dt);
+      const { n, cell, ox, oy } = geom();
+      if (click) {
+        const c = Math.floor((click.x - ox) / cell), r = Math.floor((click.y - oy) / cell);
+        if (c >= 0 && r >= 0 && c < n && r < n) turn(r * n + c, click.right ? -1 : 1);
+        else if (inside(click, BTN.map)) { scene = 'title'; sfx.tap(); }
+        else if (inside(click, BTN.undo)) undo();
+        else if (inside(click, BTN.restart)) { loadLevel(state.level); sfx.tap(); }
+        else if (inside(click, BTN.hint)) hint();
+        else if (state.phase === 'won' && inside(click, BTN.next)) { loadLevel(Math.min(LEVELS.length - 1, state.level + 1)); sfx.tap(); }
+        else if (state.phase === 'won' && inside(click, BTN.again)) { loadLevel(state.level); sfx.tap(); }
+      }
+      // keyboard: a cursor over the grid
+      const cur = state.cursor, cx = cur % n, cy = Math.floor(cur / n);
+      if (pressed('ArrowLeft') && cx > 0) state.cursor--;
+      if (pressed('ArrowRight') && cx < n - 1) state.cursor++;
+      if (pressed('ArrowUp') && cy > 0) state.cursor -= n;
+      if (pressed('ArrowDown') && cy < n - 1) state.cursor += n;
+      if (pressed('Space')) turn(state.cursor, 1);
+      if (pressed('KeyQ')) turn(state.cursor, -1);
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('KeyR')) loadLevel(state.level);
+      if (pressed('KeyH')) hint();
+      if (pressed('Escape')) scene = 'title';
+      if (pressed('Enter') && state.phase === 'won') loadLevel(Math.min(LEVELS.length - 1, state.level + 1));
+      if (state.phase === 'flowing') { state.timer -= dt; if (state.timer <= 0) { state.phase = 'won'; sfx.win(); } }
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: light wood and soft paper ------------------------------------------------------------
+const PETALS = ['#f783ac', '#ffd43b', '#b197fc', '#ff8787'];
+function drawTable() {
+  ctx.fillStyle = '#efe3cc'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(176,138,96,0.08)';
+  for (let i = 0; i < 160; i++) { const x = (i * 197) % W, y = (i * 113) % H; ctx.fillRect(x, y, 2, 2); } // paper fibres
+}
+function woodBoard(x, y, w, h) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 18; ctx.shadowOffsetY = 8;
+  rrect(x, y, w, h, 18); ctx.fillStyle = '#e3c193'; ctx.fill(); ctx.restore();
+  ctx.save(); rrect(x, y, w, h, 18); ctx.clip();
+  const pw = 75;
+  for (let px = x; px < x + w; px += pw) {
+    ctx.fillStyle = ((px - x) / pw) % 2 ? '#e7c89c' : '#dfbb8b'; ctx.fillRect(px, y, pw, h);
+    ctx.strokeStyle = 'rgba(139,106,69,0.35)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke();
+    ctx.strokeStyle = 'rgba(139,106,69,0.14)'; ctx.lineWidth = 1.5; ctx.beginPath(); // grain
+    for (let g = 0; g < 4; g++) { const gx = px + 10 + g * 16; ctx.moveTo(gx, y); ctx.bezierCurveTo(gx + 8, y + h * 0.3, gx - 8, y + h * 0.6, gx + 4, y + h); }
+    ctx.stroke();
+  }
+  ctx.restore();
+  rrect(x, y, w, h, 18); ctx.lineWidth = 3; ctx.strokeStyle = '#b08a60'; ctx.stroke();
+}
+function drawArms(mask, c, band, color, edge) {
+  ctx.lineCap = 'butt';
+  for (const [bit, dx, dy] of DIRS) {
+    if (!(mask & bit)) continue;
+    ctx.strokeStyle = edge; ctx.lineWidth = band + 4; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(dx * c / 2, dy * c / 2); ctx.stroke();
+  }
+  ctx.fillStyle = edge; ctx.beginPath(); ctx.arc(0, 0, (band + 4) / 2, 0, Math.PI * 2); ctx.fill();
+  for (const [bit, dx, dy] of DIRS) {
+    if (!(mask & bit)) continue;
+    ctx.strokeStyle = color; ctx.lineWidth = band; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(dx * (c / 2 - 1), dy * (c / 2 - 1)); ctx.stroke();
+  }
+  ctx.fillStyle = color; ctx.beginPath(); ctx.arc(0, 0, band / 2, 0, Math.PI * 2); ctx.fill();
+}
+function drawTile(t, i, x, y, c, cursor) {
+  const cx = x + c / 2, cy = y + c / 2, pad = c * 0.05;
+  if (t.kind === 'grass') {
+    ctx.strokeStyle = 'rgba(95,130,60,0.55)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath();
+    for (const [dx, dy] of [[-0.15, 0.1], [0.12, -0.08], [0.02, 0.2]]) { const gx = cx + dx * c, gy = cy + dy * c; ctx.moveTo(gx, gy); ctx.lineTo(gx - 4, gy - 10); ctx.moveTo(gx + 3, gy); ctx.lineTo(gx + 5, gy - 12); }
+    ctx.stroke(); return;
+  }
+  if (t.kind === 'stone') { stone(cx, cy, c * 0.36); return; }
+  paperCard(x + pad, y + pad, c - 2 * pad, c - 2 * pad, c * 0.12, t.kind === 'flower' ? '#f4f8ea' : PAPER, 3);
+  if (cursor) { rrect(x + pad - 3, y + pad - 3, c - 2 * pad + 6, c - 2 * pad + 6, c * 0.14); ctx.lineWidth = 3; ctx.setLineDash([6, 5]); ctx.strokeStyle = '#e8590c'; ctx.stroke(); ctx.setLineDash([]); }
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(t.vis);
+  const band = c * 0.24;
+  if (t.kind === 'pipe' || t.kind === 'well') {
+    drawArms(t.mask, c - 2 * pad, band, KRAFT, KRAFT_D);
+    if (t.waterK > 0) { ctx.globalAlpha = Math.min(1, t.waterK * 1.3); drawArms(t.mask, (c - 2 * pad) * Math.min(1, t.waterK), band * 0.46, WATER, '#339af0'); ctx.globalAlpha = 1; }
+  }
+  if (t.kind === 'well') {
+    ctx.rotate(-t.vis);
+    const r = c * 0.24;
+    for (let k = 0; k < 10; k++) { ctx.save(); ctx.rotate(k * Math.PI / 5); rrect(r * 0.75, -r * 0.22, r * 0.5, r * 0.44, 4); ctx.fillStyle = k % 2 ? '#adb5bd' : '#ced4da'; ctx.fill(); ctx.strokeStyle = '#868e96'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.restore(); }
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2); ctx.fillStyle = '#339af0'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r * (0.3 + 0.3 * ((state.t * 0.8) % 1)), 0, Math.PI * 2); ctx.stroke();
+  }
+  if (t.kind === 'flower') {
+    const [, dx, dy] = DIRS.find(([b]) => t.mask & b);
+    ctx.strokeStyle = '#5c940d'; ctx.lineWidth = band * 0.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(dx * (c / 2 - pad), dy * (c / 2 - pad)); ctx.lineTo(0, 0); ctx.stroke();
+    if (t.waterK > 0) { ctx.strokeStyle = WATER; ctx.lineWidth = band * 0.2; ctx.beginPath(); ctx.moveTo(dx * (c / 2 - pad), dy * (c / 2 - pad)); ctx.lineTo(dx * (c / 2 - pad) * (1 - t.waterK), dy * (c / 2 - pad) * (1 - t.waterK)); ctx.stroke(); }
+    flower(0, 0, c * 0.3, PETALS[t.petal % 4], t.bloomed ? 1 : t.waterK * 0.3);
+  }
+  ctx.restore();
+  // a leak: water spilling from an opening that meets nothing
+  if (L().strict && t.waterK >= 1 && t.kind !== 'flower') {
+    const n = L().n;
+    for (const [bit, dx, dy, back] of DIRS) {
+      if (!(t.mask & bit)) continue;
+      const nx = i % n + dx, ny = Math.floor(i / n) + dy, nm = nx < 0 || ny < 0 || nx >= n || ny >= n ? 0 : state.tiles[ny * n + nx].mask;
+      if (!(nm & back)) { const lx = cx + dx * c * 0.47, ly = cy + dy * c * 0.47, b = Math.sin(state.t * 6) * 2; drop(lx, ly + b, c * 0.09); }
+    }
+  }
+}
+function drop(x, y, r) { ctx.beginPath(); ctx.moveTo(x, y - r * 1.6); ctx.quadraticCurveTo(x + r * 1.2, y, x, y + r); ctx.quadraticCurveTo(x - r * 1.2, y, x, y - r * 1.6); ctx.fillStyle = WATER; ctx.fill(); ctx.strokeStyle = '#1c7ed6'; ctx.lineWidth = 1.5; ctx.stroke(); }
+function flower(x, y, r, color, open) {
+  if (open <= 0.35) { // a closed paper bud
+    ctx.beginPath(); ctx.moveTo(x, y - r * 0.9); ctx.quadraticCurveTo(x + r * 0.7, y - r * 0.1, x, y + r * 0.45); ctx.quadraticCurveTo(x - r * 0.7, y - r * 0.1, x, y - r * 0.9);
+    ctx.fillStyle = '#82c91e'; ctx.fill(); ctx.strokeStyle = '#5c940d'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, y - r * 0.85); ctx.lineTo(x, y + r * 0.35); ctx.strokeStyle = 'rgba(92,148,13,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+    return;
+  }
+  const k = Math.min(1, open);
+  for (let p = 0; p < 6; p++) {
+    const a = p * Math.PI / 3 + 0.3;
+    ctx.save(); ctx.translate(x + Math.cos(a) * r * 0.5 * k, y + Math.sin(a) * r * 0.5 * k); ctx.rotate(a);
+    ctx.beginPath(); ctx.ellipse(0, 0, r * 0.55 * k, r * 0.36 * k, 0, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = 'rgba(74,52,36,0.35)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+  }
+  ctx.beginPath(); ctx.arc(x, y, r * 0.3 * k, 0, Math.PI * 2); ctx.fillStyle = '#ffa94d'; ctx.fill(); ctx.strokeStyle = 'rgba(74,52,36,0.4)'; ctx.stroke();
+}
+function stone(x, y, r) { // a grey paper pebble
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 6; ctx.shadowOffsetY = 3;
+  ctx.beginPath(); ctx.moveTo(x - r, y + r * 0.2);
+  ctx.bezierCurveTo(x - r * 1.05, y - r * 0.6, x - r * 0.2, y - r * 0.95, x + r * 0.35, y - r * 0.8);
+  ctx.bezierCurveTo(x + r * 1.1, y - r * 0.5, x + r * 1.05, y + r * 0.6, x + r * 0.3, y + r * 0.8);
+  ctx.bezierCurveTo(x - r * 0.3, y + r * 0.95, x - r * 0.95, y + r * 0.8, x - r, y + r * 0.2);
+  ctx.fillStyle = '#adb5bd'; ctx.fill(); ctx.restore();
+  ctx.strokeStyle = '#868e96'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.ellipse(x - r * 0.3, y - r * 0.35, r * 0.28, r * 0.14, -0.4, 0, Math.PI * 2); ctx.fill();
+}
+function star(x, y, r, on) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.5 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = on ? '#fcc419' : 'rgba(176,138,96,0.25)'; ctx.fill(); ctx.strokeStyle = on ? '#e67700' : 'rgba(139,106,69,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function button(b, fill = PAPER) {
+  paperCard(b.x, b.y, b.w, b.h, 12, fill, 3);
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 10 ? 19 : 21, INK, 'center', 700);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  woodBoard(BOARD.x, BOARD.y, BOARD.w, BOARD.h);
+  const { n, cell, ox, oy } = geom(), lv = L();
+  state.tiles.forEach((t, i) => drawTile(t, i, ox + (i % n) * cell, oy + Math.floor(i / n) * cell, cell, i === state.cursor && state.phase === 'play' && t.kind === 'pipe'));
+  for (const p of state.petals) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.globalAlpha = Math.min(1, p.life * 1.5); ctx.beginPath(); ctx.ellipse(0, 0, 8, 4.5, 0, 0, Math.PI * 2); ctx.fillStyle = p.c; ctx.fill(); ctx.restore(); }
+  ctx.globalAlpha = 1;
+  // the side panel
+  text(TITLE, 40, 46, 30, INK, 'left', 700, SERIF);
+  button(BTN.map); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(BTN.map.x + 24, BTN.map.y + 17); ctx.lineTo(BTN.map.x + 15, BTN.map.y + 26); ctx.lineTo(BTN.map.x + 24, BTN.map.y + 35); ctx.stroke();
+  text(`${lv.gardenName} · niveau ${lv.index % 5 + 1}`, 860, 118, 24, INK, 'left', 700, SERIF);
+  paperCard(690, 162, 550, 120, 14, PAPER, 3);
+  text('Tourne les tuyaux pour amener l\'eau', 712, 196, 21, INK, 'left', 600);
+  text('du puits à chaque fleur.', 712, 224, 21, INK, 'left', 600);
+  if (lv.strict) text('Et aucun tuyau ne doit fuir.', 712, 256, 21, '#c92a2a', 'left', 700);
+  const f = state.flow;
+  paperCard(690, 300, 550, 150, 14, PAPER, 3);
+  flower(730, 340, 18, PETALS[0], 1); text(`Fleurs arrosées : ${f.watered} / ${f.total}`, 760, 340, 22, INK, 'left', 700);
+  text(`Rotations : ${state.turns}   ·   objectif : ${lv.par}`, 712, 384, 21, INK, 'left', 600);
+  if (lv.strict) { drop(722, 420, 8); text(f.leaks ? `Fuites : ${f.leaks}` : 'Aucune fuite', 742, 420, 21, f.leaks ? '#c92a2a' : '#2b8a3e', 'left', 700); }
+  else for (let s = 0; s < 3; s++) star(722 + s * 30, 420, 11, s < starsOf(state.level));
+  button(BTN.undo); button(BTN.restart); button(BTN.hint, '#fff3bf');
+  if (state.phase === 'won') {
+    paperCard(690, 548, 550, 140, 16, '#fff9db', 5);
+    text('Bravo, tout le jardin est arrosé !', 712, 572, 22, INK, 'left', 700, SERIF);
+    for (let s = 0; s < 3; s++) star(1150 + s * 32 - 32, 572, 13, s < state.earned);
+    button({ ...BTN.next, y: 610, h: 60 }, '#d3f9d8'); button({ ...BTN.again, y: 610, h: 60 });
+  } else {
+    text('Clic droit ou Q : tourner dans l\'autre sens   ·   Z : retour', 690, 560, 17, '#8b6a45', 'left', 600);
+    text('Flèches et Espace : jouer au clavier   ·   H : indice', 690, 588, 17, '#8b6a45', 'left', 600);
+  }
+}
+function drawMap() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text(TITLE, W / 2, 110, 58, INK, 'center', 700, SERIF);
+  text('Fais tourner les tuyaux pour arroser chaque fleur. Sans chrono, retour illimité.', W / 2, 168, 22, '#8b6a45', 'center', 600);
+  // a little scene: the well and a blooming flower joined by a pipe
+  ctx.save(); ctx.translate(W / 2 - 100, 250);
+  const demo = [{ kind: 'well', mask: 2, vis: 0, waterK: 1 }, { kind: 'pipe', mask: 10, vis: 0, waterK: 1 }, { kind: 'flower', mask: 8, vis: 0, waterK: 1, bloomed: true, petal: 0 }];
+  demo.forEach((t, i) => drawTileDemo(t, i * 70, 0, 70));
+  ctx.restore();
+  GARDENS.forEach((g, gi) => {
+    const x = 90 + gi * 370;
+    paperCard(x, 350, 340, 220, 18, gi === 2 ? '#eef0f2' : gi === 1 ? '#fff4e6' : '#f4f8ea', 5);
+    text(g, x + 170, 382, 25, INK, 'center', 700, SERIF);
+    const got = [0, 1, 2, 3, 4].reduce((a, k) => a + starsOf(gi * 5 + k), 0);
+    text(`${got} / 15 étoiles`, x + 170, 520, 18, '#8b6a45', 'center', 600);
+    text(['3×3 et 4×4', '5×5', '6×6 et 7×7 · sans fuite'][gi], x + 170, 548, 17, '#8b6a45', 'center', 600);
+  });
+  for (const b of mapButtons()) {
+    paperCard(b.x, b.y, b.w, b.h, 10, PAPER, 3);
+    text(String(b.lvl % 5 + 1), b.x + b.w / 2, b.y + 24, 24, INK, 'center', 700, SERIF);
+    for (let s = 0; s < 3; s++) star(b.x + 12 + s * 15, b.y + 52, 6, s < starsOf(b.lvl));
+  }
+  text('Choisis un niveau · Entrée : le prochain à faire · M : son', W / 2, 640, 18, '#8b6a45', 'center', 600);
+}
+function drawTileDemo(t, x, y, c) { drawTile(t, -1, x, y, c, false); } // the same drawing as in play, without the level around it
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures des Tuyaux du Jardin', W / 2, 70, 40, INK, 'center', 700, SERIF);
+  const c = 130, items = [
+    ['Puits', { kind: 'well', mask: 6, vis: 0, waterK: 1 }], ['Droit', { kind: 'pipe', mask: 5, vis: 0, waterK: 0 }], ['Coude', { kind: 'pipe', mask: 3, vis: 0, waterK: 1 }],
+    ['T', { kind: 'pipe', mask: 7, vis: 0, waterK: 0 }], ['Croix', { kind: 'pipe', mask: 15, vis: 0, waterK: 1 }], ['Bouton', { kind: 'flower', mask: 4, vis: 0, waterK: 0, bloomed: false, petal: 1 }],
+    ['Fleur', { kind: 'flower', mask: 4, vis: 0, waterK: 1, bloomed: true, petal: 2 }], ['Pierre', { kind: 'stone', mask: 0, vis: 0, waterK: 0 }],
+  ];
+  items.forEach(([name, t], i) => {
+    const x = 70 + (i % 4) * 300, y = 140 + Math.floor(i / 4) * 270;
+    woodBoard(x, y, c + 40, c + 40); drawTileDemo(t, x + 20, y + 20, c);
+    text(name, x + (c + 40) / 2, y + c + 74, 22, INK, 'center', 700, SERIF);
+  });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear(); click = null;
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 16, 15, '#8b6a45', 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+if (scene === 'play') loadLevel(Number(params.get('level') || 1) - 1);
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

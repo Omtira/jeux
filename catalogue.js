@@ -95,4 +95,16 @@ window.CATALOGUE = [
     rubrique: 'Jeux de réflexion',
     etoilesCle: 'detective-des-formes-stars',
   },
+  {
+    titre: 'Les Tuyaux du Jardin',
+    dossier: 'tuyaux-du-jardin',
+    image: 'img/tuyaux-du-jardin.png',
+    pitch: "Fais tourner les tuyaux de papier pour amener l’eau du puits jusqu’à chaque fleur. 15 niveaux en 3 jardins.",
+    controles: 'Souris, doigt ou clavier · tous âges',
+    tags: ['Casse-tête', 'Logique', 'Tous âges'],
+    ajoute: '2026-12-02',
+    rubrique: 'Casse-têtes',
+    etoilesCle: 'tuyaux-du-jardin-stars',
+    etoilesMot: ['niveau réussi', 'niveaux réussis'],
+  },
 ];

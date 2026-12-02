@@ -1,6 +1,6 @@
 # Jeux
 
-8 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade et 6 jeux de réflexion pour les enfants.
+9 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants et 1 casse-tête pour tous les âges.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -25,6 +25,14 @@ Pour les enfants de 3 à 12 ans. Chaque jeu a trois niveaux d'âge (Petits 3-5 a
 | <img src="img/jardin-a-pousser.png" width="160" alt=""> | [Le Jardin à Pousser](https://omtira.github.io/jeux/jardin-a-pousser/) | Aide Lila la lapine à pousser chaque pot jusqu'au soleil pour faire éclore les fleurs. Retour illimité. | Flèches, doigt ou souris · 3 à 12 ans |
 | <img src="img/mots-en-fusee.png" width="160" alt=""> | [Mots en Fusée](https://omtira.github.io/jeux/mots-en-fusee/) | Remets les lettres dans l'ordre : chaque bonne lettre allume la fusée, la dernière la fait décoller. | Souris, doigt ou clavier · 3 à 12 ans |
 | <img src="img/detective-des-formes.png" width="160" alt=""> | [Le Détective des Formes](https://omtira.github.io/jeux/detective-des-formes/) | Avec Hulotte la chouette, trouve la forme qui vient ensuite ou l'intrus, puis découvre la règle à la loupe. | Souris, doigt ou clavier · 3 à 12 ans |
+
+## Casse-têtes
+
+Pour tous les âges : des énigmes à solution unique, sans chrono, avec un retour arrière illimité. Chaque niveau a été vérifié soluble avant d'entrer dans le jeu.
+
+| | Jeu | Le principe | Commandes |
+|---|---|---|---|
+| <img src="img/tuyaux-du-jardin.png" width="160" alt=""> | [Les Tuyaux du Jardin](https://omtira.github.io/jeux/tuyaux-du-jardin/) | Fais tourner les tuyaux de papier pour amener l’eau du puits jusqu’à chaque fleur. 15 niveaux en 3 jardins. | Souris, doigt ou clavier · tous âges |
 
 ## Bon à savoir
 
