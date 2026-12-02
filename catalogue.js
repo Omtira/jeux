@@ -107,4 +107,16 @@ window.CATALOGUE = [
     etoilesCle: 'tuyaux-du-jardin-stars',
     etoilesMot: ['niveau réussi', 'niveaux réussis'],
   },
+  {
+    titre: 'Le Taquin Peint',
+    dossier: 'taquin-peint',
+    image: 'img/taquin-peint.png',
+    pitch: 'Fais glisser les tuiles de 12 tableaux en papier découpé pour les reconstituer, et remplis ta galerie. Du 3×3 au 5×5.',
+    controles: 'Souris, doigt ou clavier · tous âges',
+    tags: ['Casse-tête', 'Taquin', 'Tous âges'],
+    ajoute: '2026-12-02',
+    rubrique: 'Casse-têtes',
+    etoilesCle: 'taquin-peint-stars',
+    etoilesMot: ['tableau réussi', 'tableaux réussis'],
+  },
 ];

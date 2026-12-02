@@ -1,0 +1,447 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Un joueur de tout âge arrive-t-il à finir un 4×4, et a-t-il envie de remplir sa galerie ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Taquin Peint</title>
+<meta name="description" content="Fais glisser les tuiles de 12 tableaux en papier découpé pour les reconstituer, et remplis ta galerie. Du 3×3 au 5×5.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Le Taquin Peint">
+<meta property="og:description" content="Fais glisser les tuiles de 12 tableaux en papier découpé pour les reconstituer, et remplis ta galerie. Du 3×3 au 5×5.">
+<meta property="og:url" content="https://omtira.github.io/jeux/taquin-peint/">
+<meta property="og:image" content="https://omtira.github.io/jeux/taquin-peint/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Le Taquin Peint">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/taquin-peint/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #efe3cc; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="puzzle.js"></script>
+<script src="paintings.js"></script>
+<script>
+'use strict';
+// Le Taquin Peint: slide the tiles of a cut-paper painting back into place, then hang it in the gallery.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Le Taquin Peint';
+const CONTROLS = ['Touche une tuile pour la faire glisser', 'Flèches au clavier', 'Retour, Voir le tableau, Numéros'];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32; the shuffles carry their own seeds (puzzle.js)
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 29;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const { LEVELS, shuffle, slide, isSolved, emptyOf } = window.TAQUIN;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.28)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+let click = null;
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('pointerdown', e => {
+  startAudio();
+  const r = canvas.getBoundingClientRect();
+  click = { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+});
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: soft wood and paper ------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function rustle(dur, vol, freq) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.9; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  slide() { rustle(0.08, 0.3, 900); tone(180, 0.06, 'triangle', 0.06); }, // a wooden tile sliding, a soft knock
+  bump() { tone(140, 0.08, 'triangle', 0.08); },
+  undo() { rustle(0.06, 0.22, 1300); },
+  peek() { rustle(0.18, 0.2, 2200); },
+  win() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.7, 'sine', 0.11, i * 0.12)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved stars ----------------------------------------------------------------------------
+let saved = { niveaux: [] };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('taquin-peint-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('taquin-peint-stars', JSON.stringify(saved)); } catch (e) {} }
+const starsOf = i => saved.niveaux[i] || 0;
+
+// ---- Paintings, rendered once ------------------------------------------------------------------
+const cache = {};
+const art = i => cache[i] || (cache[i] = window.PAINTINGS.paint(i, 600));
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', level: 0, board: [], start: [], moves: 0, history: [], vis: {}, phase: 'play', peek: 0, numbers: true, winT: 0, earned: 0 };
+}
+const LV = () => LEVELS[state.level];
+function loadLevel(i) {
+  state.level = i;
+  const s = shuffle(LEVELS[i]);
+  state.start = s.board.slice(); state.board = s.board.slice();
+  state.moves = 0; state.history = []; state.vis = {}; state.phase = 'play'; state.peek = 0; state.winT = 0; state.earned = 0;
+  events.push({ type: 'level', level: i + 1 });
+}
+// Slide toward the empty cell from cell p: one tile when they touch, a whole row or column when p is in line.
+function pushFrom(p) {
+  if (state.phase !== 'play') return;
+  const n = LV().n, e = emptyOf(state.board, n), px = p % n, py = Math.floor(p / n), ex = e % n, ey = Math.floor(e / n);
+  if (p === e || (px !== ex && py !== ey)) { sfx.bump(); return; }
+  const group = [];
+  const sx = Math.sign(px - ex), sy = Math.sign(py - ey);
+  let cx = ex, cy = ey;
+  while (cx !== px || cy !== py) {
+    const q = (cy + sy) * n + (cx + sx), tile = state.board[q];
+    const empty = emptyOf(state.board, n);
+    slide(state.board, n, q); group.push(empty); // to undo: move the tile now in `empty` back
+    state.vis[tile] = { fromX: (cx + sx), fromY: (cy + sy), t: 0 };
+    cx += sx; cy += sy;
+  }
+  state.history.push(group); state.moves += group.length; sfx.slide();
+  events.push({ type: 'move', count: group.length });
+  checkWin();
+}
+function arrow(dx, dy) { // the arrow says which way a tile moves: the tile on the other side of the empty cell
+  const n = LV().n, e = emptyOf(state.board, n), x = e % n - dx, y = Math.floor(e / n) - dy;
+  if (x < 0 || y < 0 || x >= n || y >= n) { sfx.bump(); return; }
+  pushFrom(y * n + x);
+}
+function undo() {
+  if (state.phase !== 'play' || !state.history.length) return;
+  const n = LV().n, group = state.history.pop();
+  for (let k = group.length - 1; k >= 0; k--) {
+    const q = group[k], tile = state.board[q], e = emptyOf(state.board, n);
+    slide(state.board, n, q); state.vis[tile] = { fromX: q % n, fromY: Math.floor(q / n), t: 0 };
+    void e;
+  }
+  state.moves = Math.max(0, state.moves - group.length); sfx.undo();
+}
+function restart() { state.board = state.start.slice(); state.moves = 0; state.history = []; state.vis = {}; state.phase = 'play'; sfx.tap(); }
+function checkWin() {
+  if (!isSolved(state.board)) return;
+  const par = LV().steps;
+  state.earned = state.moves <= par ? 3 : state.moves <= Math.ceil(par * tune.star2_factor) ? 2 : 1;
+  if (state.earned > starsOf(state.level)) { saved.niveaux[state.level] = state.earned; save(); }
+  state.score = saved.niveaux.filter(Boolean).length;
+  state.phase = 'won'; state.winT = 0; sfx.win();
+  events.push({ type: 'win', level: state.level + 1, moves: state.moves, par, stars: state.earned });
+}
+
+// ---- Layout -------------------------------------------------------------------------------------
+const BOARD = { x: 48, y: 96, w: 588, h: 588 }, PIC = { x: BOARD.x + 24, y: BOARD.y + 24, s: 540 };
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BTN = {
+  gallery: { x: 690, y: 92, w: 150, h: 52, label: 'Galerie' },
+  undo: { x: 690, y: 420, w: 175, h: 58, label: 'Retour' },
+  restart: { x: 877, y: 420, w: 175, h: 58, label: 'Recommencer' },
+  numbers: { x: 1064, y: 420, w: 175, h: 58, label: 'Numéros' },
+  peek: { x: 690, y: 490, w: 549, h: 58, label: 'Voir le tableau' },
+  next: { x: 712, y: 612, w: 240, h: 56, label: 'Tableau suivant' },
+  again: { x: 964, y: 612, w: 130, h: 56, label: 'Rejouer' },
+};
+const frames = () => LEVELS.map((L, i) => ({ lvl: i, x: 104 + (i % 4) * 272, y: 200 + Math.floor(i / 4) * 168, w: 256, h: 138 }));
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      if (click) { const f = frames().find(f => inside(click, f)); if (f) { loadLevel(f.lvl); scene = 'play'; sfx.tap(); } }
+      if (pressed('Enter') || pressed('Space')) { let i = 0; while (i < LEVELS.length - 1 && starsOf(i)) i++; loadLevel(i); scene = 'play'; }
+    },
+    draw() { drawGallery(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      for (const k in state.vis) { state.vis[k].t += dt / tune.slide_time; if (state.vis[k].t >= 1) delete state.vis[k]; }
+      state.peek = Math.max(0, state.peek - dt);
+      if (state.phase === 'won') state.winT += dt;
+      const n = LV().n, cell = PIC.s / n;
+      if (click) {
+        const c = Math.floor((click.x - PIC.x) / cell), r = Math.floor((click.y - PIC.y) / cell);
+        if (c >= 0 && r >= 0 && c < n && r < n && click.x >= PIC.x && click.y >= PIC.y) pushFrom(r * n + c);
+        else if (inside(click, BTN.gallery)) { scene = 'title'; sfx.tap(); }
+        else if (inside(click, BTN.undo)) undo();
+        else if (inside(click, BTN.restart)) restart();
+        else if (inside(click, BTN.numbers)) { state.numbers = !state.numbers; sfx.tap(); }
+        else if (inside(click, BTN.peek) && state.phase === 'play') { state.peek = tune.preview_time; sfx.peek(); }
+        else if (state.phase === 'won' && inside(click, BTN.next)) { loadLevel(Math.min(LEVELS.length - 1, state.level + 1)); sfx.tap(); }
+        else if (state.phase === 'won' && inside(click, BTN.again)) { loadLevel(state.level); sfx.tap(); }
+      }
+      if (pressed('ArrowLeft')) arrow(-1, 0);
+      if (pressed('ArrowRight')) arrow(1, 0);
+      if (pressed('ArrowUp')) arrow(0, -1);
+      if (pressed('ArrowDown')) arrow(0, 1);
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('KeyR')) restart();
+      if (pressed('KeyN')) state.numbers = !state.numbers;
+      if (pressed('KeyV') && state.phase === 'play') { state.peek = tune.preview_time; sfx.peek(); }
+      if (pressed('Escape')) scene = 'title';
+      if (pressed('Enter') && state.phase === 'won') loadLevel(Math.min(LEVELS.length - 1, state.level + 1));
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: light wood and cut paper ------------------------------------------------------------
+function drawTable() {
+  ctx.fillStyle = '#efe3cc'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(176,138,96,0.08)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+function woodBoard(x, y, w, h, r = 18) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 18; ctx.shadowOffsetY = 8;
+  rrect(x, y, w, h, r); ctx.fillStyle = '#e3c193'; ctx.fill(); ctx.restore();
+  ctx.save(); rrect(x, y, w, h, r); ctx.clip();
+  for (let px = x, k = 0; px < x + w; px += 70, k++) {
+    ctx.fillStyle = k % 2 ? '#e7c89c' : '#dfbb8b'; ctx.fillRect(px, y, 70, h);
+    ctx.strokeStyle = 'rgba(139,106,69,0.3)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke();
+    ctx.strokeStyle = 'rgba(139,106,69,0.13)'; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let g = 0; g < 3; g++) { const gx = px + 12 + g * 18; ctx.moveTo(gx, y); ctx.bezierCurveTo(gx + 8, y + h * 0.3, gx - 8, y + h * 0.6, gx + 4, y + h); }
+    ctx.stroke();
+  }
+  ctx.restore(); rrect(x, y, w, h, r); ctx.lineWidth = 3; ctx.strokeStyle = '#b08a60'; ctx.stroke();
+}
+function frameAround(x, y, s, k) { // a carved wooden frame that grows in as the painting completes
+  const b = 22 * k;
+  if (b <= 0) return;
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 12; ctx.shadowOffsetY = 5;
+  ctx.beginPath(); ctx.rect(x - b, y - b, s + 2 * b, s + 2 * b); ctx.rect(x, y, s, s); ctx.fillStyle = '#a0703f'; ctx.fill('evenodd'); ctx.restore();
+  ctx.strokeStyle = '#7a5230'; ctx.lineWidth = 2; ctx.strokeRect(x - b + 4, y - b + 4, s + 2 * b - 8, s + 2 * b - 8); ctx.strokeRect(x - 1, y - 1, s + 2, s + 2);
+  ctx.strokeStyle = 'rgba(255,235,200,0.35)'; ctx.beginPath(); ctx.moveTo(x - b + 2, y - b + 2); ctx.lineTo(x + s + b - 2, y - b + 2); ctx.stroke();
+}
+function star(x, y, r, on) {
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.5 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = on ? '#fcc419' : 'rgba(176,138,96,0.25)'; ctx.fill(); ctx.strokeStyle = on ? '#e67700' : 'rgba(139,106,69,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function button(b, fill = PAPER, on = false) {
+  paperCard(b.x, b.y, b.w, b.h, 12, on ? '#fff3bf' : fill, 3);
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 12 ? 19 : 21, INK, 'center', 700);
+}
+function drawTiles() {
+  const lv = LV(), n = lv.n, cell = PIC.s / n, gap = tune.tile_gap, img = art(lv.painting), src = img.width / n;
+  const e = emptyOf(state.board, n);
+  for (let p = 0; p < n * n; p++) {
+    const tile = state.board[p];
+    if (p === e && state.phase !== 'won') continue;
+    let gx = p % n, gy = Math.floor(p / n);
+    const v = state.vis[tile];
+    if (v) { const k = Math.min(1, v.t), ease = k * (2 - k); gx = v.fromX + (gx - v.fromX) * ease; gy = v.fromY + (gy - v.fromY) * ease; }
+    const x = PIC.x + gx * cell + gap / 2, y = PIC.y + gy * cell + gap / 2, s = cell - gap;
+    const sx = (tile % n) * src, sy = Math.floor(tile / n) * src;
+    if (state.phase === 'won' && p === e) { // the last tile drops in
+      const k = Math.min(1, state.winT / 0.35); ctx.globalAlpha = k;
+    }
+    ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 6; ctx.shadowOffsetY = 3;
+    rrect(x, y, s, s, 6); ctx.fillStyle = '#fff'; ctx.fill(); ctx.restore();
+    ctx.save(); rrect(x, y, s, s, 6); ctx.clip(); ctx.drawImage(img, sx, sy, src, src, x, y, s, s); ctx.restore();
+    if (state.numbers && state.phase === 'play') {
+      const r = Math.max(11, s * 0.13);
+      ctx.beginPath(); ctx.arc(x + r + 4, y + r + 4, r, 0, Math.PI * 2); ctx.fillStyle = 'rgba(251,243,228,0.9)'; ctx.fill();
+      text(String(tile + 1), x + r + 4, y + r + 5, Math.round(r * 1.1), INK, 'center', 700);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  woodBoard(BOARD.x, BOARD.y, BOARD.w, BOARD.h);
+  const lv = LV(), name = window.PAINTINGS.list[lv.painting].name;
+  if (state.phase === 'won') {
+    const k = Math.min(1, state.winT / tune.frame_time);
+    if (state.winT > 0.35) { ctx.drawImage(art(lv.painting), PIC.x, PIC.y, PIC.s, PIC.s); frameAround(PIC.x, PIC.y, PIC.s, k * k * (3 - 2 * k)); }
+    else drawTiles();
+  } else drawTiles();
+  if (state.peek > 0) { // the whole painting, briefly, over the board
+    ctx.globalAlpha = Math.min(1, state.peek * 3, (tune.preview_time - state.peek) * 6 + 0.2);
+    paperCard(PIC.x - 6, PIC.y - 6, PIC.s + 12, PIC.s + 12, 8, '#fff', 6); ctx.drawImage(art(lv.painting), PIC.x, PIC.y, PIC.s, PIC.s);
+    ctx.globalAlpha = 1;
+  }
+  text(TITLE, 48, 50, 30, INK, 'left', 700, SERIF);
+  button(BTN.gallery); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(BTN.gallery.x + 24, BTN.gallery.y + 17); ctx.lineTo(BTN.gallery.x + 15, BTN.gallery.y + 26); ctx.lineTo(BTN.gallery.x + 24, BTN.gallery.y + 35); ctx.stroke();
+  text(`${name} · ${lv.n}×${lv.n}`, 860, 118, 24, INK, 'left', 700, SERIF);
+  paperCard(690, 162, 550, 92, 14, PAPER, 3);
+  text('Fais glisser les tuiles pour', 712, 192, 21, INK, 'left', 600);
+  text('reconstituer le tableau.', 712, 222, 21, INK, 'left', 600);
+  paperCard(690, 272, 550, 128, 14, PAPER, 3);
+  text(`Coups : ${state.moves}   ·   objectif : ${lv.steps}`, 712, 304, 22, INK, 'left', 700);
+  const placed = state.board.filter((t, i) => t === i && t !== lv.n * lv.n - 1).length;
+  text(`Tuiles bien placées : ${placed} / ${lv.n * lv.n - 1}`, 712, 340, 21, INK, 'left', 600);
+  for (let s = 0; s < 3; s++) star(722 + s * 30, 374, 11, s < starsOf(state.level));
+  button(BTN.undo); button(BTN.restart); button(BTN.numbers, PAPER, state.numbers); button(BTN.peek, '#e7f5ff');
+  if (state.phase === 'won') {
+    paperCard(690, 560, 550, 128, 16, '#fff9db', 5);
+    text('Bravo, le tableau est complet !', 712, 586, 22, INK, 'left', 700, SERIF);
+    for (let s = 0; s < 3; s++) star(1150 + s * 32 - 32, 586, 13, s < state.earned);
+    button(BTN.next, '#d3f9d8'); button(BTN.again);
+  } else {
+    text('Toucher plus loin sur la même ligne fait glisser la rangée.', 690, 576, 17, '#8b6a45', 'left', 600);
+    text('Clavier : flèches · Z retour · V voir · N numéros', 690, 604, 17, '#8b6a45', 'left', 600);
+  }
+}
+function drawGallery() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text(TITLE, W / 2, 84, 56, INK, 'center', 700, SERIF);
+  text('Fais glisser les tuiles pour reconstituer chaque tableau, et remplis ta galerie.', W / 2, 140, 21, '#8b6a45', 'center', 600);
+  frames().forEach(f => {
+    const L = LEVELS[f.lvl], got = starsOf(f.lvl), s = 104, px = f.x + 14, py = f.y + 17;
+    paperCard(f.x, f.y, f.w, f.h, 12, PAPER, 4);
+    // the painting: full colour once solved, a faint promise before
+    ctx.save(); ctx.globalAlpha = got ? 1 : 0.22; ctx.drawImage(art(L.painting), px, py, s, s); ctx.restore();
+    ctx.strokeStyle = got ? '#a0703f' : 'rgba(139,106,69,0.5)'; ctx.lineWidth = got ? 6 : 2; ctx.strokeRect(px - (got ? 3 : 0), py - (got ? 3 : 0), s + (got ? 6 : 0), s + (got ? 6 : 0));
+    const name = window.PAINTINGS.list[L.painting].name;
+    ctx.font = `700 16px ${SERIF}`;
+    const words = name.split(' '); let l1 = '', l2 = '';
+    for (const w of words) { if (ctx.measureText((l1 + ' ' + w).trim()).width < 100 && !l2) l1 = (l1 + ' ' + w).trim(); else l2 = (l2 + ' ' + w).trim(); }
+    text(l1, f.x + 132, f.y + 34, 16, INK, 'left', 700, SERIF); if (l2) text(l2, f.x + 132, f.y + 54, 16, INK, 'left', 700, SERIF);
+    text(`${L.n}×${L.n}`, f.x + 132, f.y + 84, 15, '#8b6a45', 'left', 600);
+    for (let k = 0; k < 3; k++) star(f.x + 140 + k * 24, f.y + 112, 9, k < got);
+  });
+  text('Choisis un tableau · Entrée : le prochain à faire', W / 2, 692, 17, '#8b6a45', 'center', 600);
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures du Taquin Peint', W / 2, 54, 38, INK, 'center', 700, SERIF);
+  window.PAINTINGS.list.forEach((p, i) => {
+    const x = 70 + (i % 6) * 192, y = 110 + Math.floor(i / 6) * 290, s = 160;
+    paperCard(x - 8, y - 8, s + 16, s + 16, 8, '#fff', 4); ctx.drawImage(art(i), x, y, s, s);
+    text(p.name, x + s / 2, y + s + 30, 16, INK, 'center', 700, SERIF);
+  });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear(); click = null;
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 16, 15, '#8b6a45', 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+if (scene === 'play') loadLevel(Number(params.get('level') || 1) - 1);
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>
