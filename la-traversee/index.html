@@ -1,0 +1,556 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les joueurs de tout âge trouvent-ils la solution du loup, de la chèvre et du chou, et ont-ils envie d'enchaîner les variantes ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La Traversée</title>
+<meta name="description" content="Le loup, la chèvre et le chou, puis la ferme et les moutons : fais traverser tout le monde sans laisser seuls ceux qui se mangent. 12 niveaux.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="La Traversée">
+<meta property="og:description" content="Le loup, la chèvre et le chou, puis la ferme et les moutons : fais traverser tout le monde sans laisser seuls ceux qui se mangent. 12 niveaux.">
+<meta property="og:url" content="https://omtira.github.io/jeux/la-traversee/">
+<meta property="og:image" content="https://omtira.github.io/jeux/la-traversee/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de La Traversée">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/la-traversee/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #efe3cc; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="levels.js"></script>
+<script src="people.js"></script>
+<script>
+'use strict';
+// La Traversée: ferry everyone across the river without leaving alone those who eat each other.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'La Traversée';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32: the party's confetti on the far bank
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 37;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const TR = window.TRAVERSEE, LEVELS = TR.LEVELS, CHAPTERS = TR.CHAPTERS, PPL = window.PEOPLE;
+const MIN = LEVELS.map(L => TR.solve(L).path.length); // the 3-star goal of each level
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', MUTED = '#7d6347';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.28)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace' || e.code === 'Tab') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('pointerdown', e => { startAudio(); const r = canvas.getBoundingClientRect(); pointer.push({ x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }); });
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: wood, water and paper --------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function rustle(dur, vol, freq, q = 0.9) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  board() { tone(220, 0.09, 'triangle', 0.08); rustle(0.05, 0.15, 900); },   // a step on the wooden boat
+  leave() { tone(180, 0.08, 'triangle', 0.07); },
+  row() { rustle(1.0, 0.18, 500, 0.6); tone(150, 0.12, 'triangle', 0.05, 0.25); tone(150, 0.12, 'triangle', 0.05, 0.7); }, // oars in water
+  no() { tone(196, 0.16, 'sine', 0.09); tone(165, 0.22, 'sine', 0.08, 0.12); },
+  undo() { rustle(0.08, 0.2, 1400); },
+  hint() { tone(880, 0.35, 'sine', 0.06); tone(1320, 0.4, 'sine', 0.04, 0.08); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.1, i * 0.13)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved stars -------------------------------------------------------------------------------
+let saved = { niveaux: [] };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('la-traversee-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('la-traversee-stars', JSON.stringify(saved)); } catch (e) {} }
+const starsOf = i => saved.niveaux[i] || 0;
+
+// ---- Layout: two banks, a river, a boat --------------------------------------------------------
+const RIVER = { x0: 372, x1: 908, top: 352, bottom: 566 };
+const PS = 1.3; // passengers' size on the river scene
+const BOAT_X = [492, 788], BOAT_Y = 436; // where the boat waits at each dock
+const SLOT_COLS = 4;
+function slotPos(i, side) { // a passenger's place on a bank: always the same spot, so nobody shuffles
+  const col = i % SLOT_COLS, row = Math.floor(i / SLOT_COLS);
+  const x = side === 0 ? 50 + col * 86 + row * 22 : W - 50 - col * 86 - row * 22;
+  return { x, y: 418 + row * 104 };
+}
+function seatPos(k, n, bx) { const step = n >= 3 ? 58 : 70; return { x: bx + (k - (n - 1) / 2) * step, y: BOAT_Y - 6 }; }
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BTN = {
+  book: { x: 1108, y: 12, w: 150, h: 46, label: 'Le carnet' },
+  cross: { x: 846, y: 584, w: 414, h: 58, label: 'Traverser' },
+  undo: { x: 846, y: 652, w: 132, h: 52, label: 'Retour' },
+  restart: { x: 987, y: 652, w: 132, h: 52, label: 'Recommencer' },
+  hint: { x: 1128, y: 652, w: 132, h: 52, label: 'Indice' },
+  next: { x: 452, y: 318, w: 210, h: 54, label: 'Niveau suivant' },
+  again: { x: 676, y: 318, w: 150, h: 54, label: 'Rejouer' },
+};
+// The notebook: three chapters, four pages each.
+function pages() { return LEVELS.map((L, i) => { const k = LEVELS.slice(0, i).filter(M => M.chapter === L.chapter).length; return { lvl: i, x: 254 + k * 238, y: 138 + L.chapter * 186, w: 228, h: 168 }; }); }
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', level: 0, st: null, boatPeople: [], crossings: 0, history: [], phase: 'play', winT: 0, earned: 0, anim: null, bubble: null, hintWho: null, pos: {}, sel: 0 };
+}
+const LV = () => LEVELS[state.level];
+const person = id => LV().people.find(p => p.id === id);
+const nameOf = id => PPL.NAMES[person(id).kind];
+function loadLevel(i) {
+  state.level = i; const L = LV();
+  state.st = TR.start(L); state.boatPeople = []; state.crossings = 0; state.history = []; state.phase = 'play'; state.winT = 0; state.earned = 0;
+  state.anim = null; state.bubble = null; state.hintWho = null; state.pos = {}; state.sel = 0;
+  L.people.forEach((p, k) => { state.pos[p.id] = Object.assign({}, slotPos(k, 0)); });
+  seed = (Number(params.get('seed')) || CONFIG.seed) * 131 + i;
+  events.push({ type: 'level', level: i + 1, name: L.name });
+}
+// Where each passenger belongs this frame: in a seat when aboard, else in their spot on their bank.
+function boatX() {
+  const a = state.anim;
+  if (a && a.kind === 'cross') { const k = Math.min(1, a.t), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2; return BOAT_X[a.from] + (BOAT_X[1 - a.from] - BOAT_X[a.from]) * e; }
+  return BOAT_X[state.st.boat];
+}
+function targetOf(id) {
+  const L = LV(), k = state.boatPeople.indexOf(id);
+  if (k >= 0) return seatPos(k, L.cap, boatX());
+  return slotPos(L.people.findIndex(p => p.id === id), state.st.at[id]);
+}
+function say(text, x, kind = 'note', pair = null) { state.bubble = { text, x, t: tune.bubble_time, kind, pair }; }
+function toggle(id) {
+  if (state.phase !== 'play' || state.anim) return;
+  const L = LV(), k = state.boatPeople.indexOf(id);
+  if (k >= 0) { state.boatPeople.splice(k, 1); sfx.leave(); events.push({ type: 'leave', who: id }); return; }
+  if (state.st.at[id] !== state.st.boat) { sfx.no(); say('La barque est sur l\'autre rive.', BOAT_X[state.st.boat]); return; }
+  if (state.boatPeople.length >= L.cap) { sfx.no(); say(`La barque n'a que ${L.cap} places.`, BOAT_X[state.st.boat]); return; }
+  state.boatPeople.push(id); sfx.board(); state.bubble = null; events.push({ type: 'board', who: id });
+}
+function crossNow() {
+  if (state.phase !== 'play' || state.anim) return;
+  const L = LV(), r = TR.cross(L, state.st, state.boatPeople), bx = BOAT_X[state.st.boat];
+  if (!r.ok) {
+    sfx.no(); events.push({ type: 'refused', why: r.why });
+    if (r.why === 'empty') say('Fais monter quelqu\'un dans la barque.', bx);
+    else if (r.why === 'rower') say(`Il faut quelqu'un qui sait ramer : ${rowersText(L)}.`, bx);
+    else if (r.why === 'eat') {
+      const [a, b] = r.danger, side = r.bank, cx = side === 0 ? 200 : W - 200;
+      const verb = (L.eats.find(e => e[0] === a && e[1] === b) || [])[2];
+      say(verb ? `${nameOf(a)} ${verb === 'mange' ? 'mangerait' : verb === 'chasse' ? 'chasserait' : verb === 'picore' ? 'picorerait' : 'grignoterait'} ${nameOf(b).toLowerCase()} !` : 'Les loups seraient plus nombreux que les moutons !', cx, 'danger', [person(a).kind, person(b).kind]);
+    }
+    return;
+  }
+  state.history.push({ st: state.st, boatPeople: state.boatPeople.slice(), crossings: state.crossings });
+  state.anim = { kind: 'cross', t: 0, from: state.st.boat, next: r.next };
+  state.bubble = null; state.hintWho = null; sfx.row();
+}
+function finishCross() {
+  state.st = state.anim.next; state.anim = null; state.crossings++;
+  events.push({ type: 'cross', n: state.crossings, boat: state.st.boat });
+  if (TR.done(LV(), state.st)) {
+    const m = MIN[state.level];
+    state.earned = state.crossings <= m ? 3 : state.crossings <= m + tune.star2_extra ? 2 : 1;
+    if (state.earned > starsOf(state.level)) { saved.niveaux[state.level] = state.earned; save(); }
+    state.score = saved.niveaux.filter(Boolean).length;
+    state.boatPeople = []; state.phase = 'won'; state.winT = 0; sfx.win();
+    events.push({ type: 'win', level: state.level + 1, crossings: state.crossings, min: m, stars: state.earned });
+  }
+}
+function undo() {
+  if (state.phase !== 'play' || state.anim || !state.history.length) return;
+  const h = state.history.pop(); state.st = h.st; state.boatPeople = h.boatPeople; state.crossings = h.crossings; state.bubble = null; state.hintWho = null; sfx.undo();
+}
+function restart() { if (state.anim) return; loadLevel(state.level); sfx.tap(); }
+function hint() {
+  if (state.phase !== 'play' || state.anim) return;
+  const s = TR.solve(LV(), state.st);
+  if (!s) { sfx.no(); say('Ce chemin ne mène pas au bout : utilise Retour.', BOAT_X[state.st.boat]); return; }
+  state.hintWho = s.path[0]; sfx.hint(); events.push({ type: 'hint' });
+  const extra = state.boatPeople.filter(id => !state.hintWho.includes(id));
+  say((extra.length ? 'Fais descendre ' + extra.map(id => nameOf(id).toLowerCase()).join(' et ') + ', puis traverse avec ' : 'Traverse avec ') + state.hintWho.map(id => nameOf(id).toLowerCase()).join(' et ') + '.', BOAT_X[state.st.boat], 'hint');
+}
+function rowersText(L) {
+  if (L.rowers.length === L.people.length) return 'tout le monde';
+  return L.rowers.map(id => L.people.find(p => p.id === id)).map(p => PPL.NAMES[p.kind].toLowerCase()).filter((v, i, a) => a.indexOf(v) === i).join(' ou ');
+}
+// The rules of a level, written out for its card.
+function rulesOf(L) {
+  const out = [], kindName = id => PPL.NAMES[L.people.find(p => p.id === id).kind];
+  const seen = new Set();
+  for (const [a, b, verb] of L.eats) { const s = `${kindName(a)} ${verb} ${kindName(b).toLowerCase()}`; if (!seen.has(s)) { seen.add(s); out.push(s); } }
+  if (L.eats.length) out[out.length - 1] += L.guards.length ? ` si ${PPL.NAMES[L.people.find(p => p.id === L.guards[0]).kind].toLowerCase()} n'est pas là.` : '.';
+  if (L.outnumber) out.push('Jamais plus de loups que de moutons sur une rive.');
+  out.push(`Barque : ${L.cap} places · rame : ${rowersText(L)}.`);
+  return out;
+}
+const personAt = (x, y) => {
+  for (const p of LV().people) { const q = state.pos[p.id]; if (Math.abs(x - q.x) < 40 && y > q.y - 96 && y < q.y + 10) return p.id; }
+  return null;
+};
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) { const p = pages().find(p => inside(ev, p)); if (p) { loadLevel(p.lvl); scene = 'play'; sfx.tap(); } }
+      if (pressed('Enter') || pressed('Space')) { let i = 0; while (i < LEVELS.length - 1 && starsOf(i)) i++; loadLevel(i); scene = 'play'; }
+    },
+    draw() { drawBook(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      if (state.bubble) { state.bubble.t -= dt; if (state.bubble.t <= 0) state.bubble = null; }
+      if (state.anim) { state.anim.t += dt / tune.cross_time; if (state.anim.t >= 1) finishCross(); }
+      if (state.phase === 'won') state.winT += dt;
+      // passengers walk (or ride) toward where they belong
+      const k = Math.min(1, dt / Math.max(0.02, tune.board_time) * 3);
+      for (const p of LV().people) { const tg = targetOf(p.id), q = state.pos[p.id]; const riding = state.anim && state.boatPeople.includes(p.id); q.x = riding ? tg.x : q.x + (tg.x - q.x) * k; q.y = riding ? tg.y : q.y + (tg.y - q.y) * k; }
+      for (const ev of pointer.splice(0)) {
+        if (inside(ev, BTN.book)) { scene = 'title'; sfx.tap(); continue; }
+        if (state.phase === 'won') {
+          if (state.winT > tune.party_time && inside(ev, BTN.next)) nextLevel();
+          else if (state.winT > tune.party_time && inside(ev, BTN.again)) { loadLevel(state.level); sfx.tap(); }
+          continue;
+        }
+        if (inside(ev, BTN.cross)) crossNow();
+        else if (inside(ev, BTN.undo)) undo();
+        else if (inside(ev, BTN.restart)) restart();
+        else if (inside(ev, BTN.hint)) hint();
+        else { const id = personAt(ev.x, ev.y); if (id) toggle(id); }
+      }
+      if (scene !== 'play') return;
+      const ppl = LV().people;
+      for (let n = 1; n <= Math.min(9, ppl.length); n++) if (pressed('Digit' + n) || pressed('Numpad' + n)) toggle(ppl[n - 1].id);
+      if (pressed('Space') || (pressed('Enter') && state.phase === 'play')) crossNow();
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('KeyR')) restart();
+      if (pressed('KeyH')) hint();
+      if (pressed('Escape')) scene = 'title';
+      if (pressed('Enter') && state.phase === 'won' && state.winT > tune.party_time) nextLevel();
+    },
+    draw() { drawPlay(); },
+  },
+};
+function nextLevel() { if (state.level + 1 >= LEVELS.length) { scene = 'title'; sfx.tap(); return; } loadLevel(state.level + 1); sfx.tap(); }
+
+// ---- Drawing: a paper river between two grassy banks --------------------------------------------
+function drawTable() {
+  ctx.fillStyle = '#efe3cc'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(176,138,96,0.08)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+function paperShape(fill, build, lift = 3) {
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.25)'; ctx.shadowBlur = CHEAP ? 0 : 6; ctx.shadowOffsetY = lift;
+  ctx.beginPath(); build(); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+}
+function drawLand() {
+  // sky: pale paper with two soft hills and paper clouds
+  const g = ctx.createLinearGradient(0, 70, 0, 420); g.addColorStop(0, '#e6eef0'); g.addColorStop(1, '#f6ecd6');
+  ctx.fillStyle = g; ctx.fillRect(0, 70, W, 500);
+  paperShape('#cfdcb9', () => { ctx.moveTo(0, 270); ctx.bezierCurveTo(200, 200, 420, 240, 640, 262); ctx.bezierCurveTo(860, 215, 1080, 200, 1280, 262); ctx.lineTo(1280, 380); ctx.lineTo(0, 380); }, 2);
+  paperShape('#bccf9f', () => { ctx.moveTo(0, 312); ctx.bezierCurveTo(260, 270, 520, 300, 700, 318); ctx.bezierCurveTo(900, 290, 1100, 286, 1280, 310); ctx.lineTo(1280, 380); ctx.lineTo(0, 380); }, 2);
+  for (const [cx, cy, s] of [[230, 130, 1], [690, 106, 0.8], [1040, 150, 1.1]]) {
+    const dx = Math.sin(state.t * 0.1 + cx) * 10;
+    paperShape('#fbf8f0', () => { const x = cx + dx; ctx.moveTo(x - 50 * s, cy + 12 * s); ctx.bezierCurveTo(x - 56 * s, cy - 8 * s, x - 26 * s, cy - 16 * s, x - 16 * s, cy - 6 * s); ctx.bezierCurveTo(x - 10 * s, cy - 30 * s, x + 26 * s, cy - 28 * s, x + 26 * s, cy - 6 * s); ctx.bezierCurveTo(x + 50 * s, cy - 12 * s, x + 58 * s, cy + 12 * s, x + 40 * s, cy + 12 * s); }, 2);
+  }
+  // the river: bands of blue paper that sway
+  const R = RIVER, sp = tune.wave_speed;
+  ctx.fillStyle = '#8fb8cf'; ctx.fillRect(R.x0 - 30, R.top, R.x1 - R.x0 + 60, R.bottom - R.top + 10);
+  const bands = ['#a7c9dc', '#9cc1d6', '#8ab3cb', '#7aa6c1'];
+  bands.forEach((c, i) => {
+    const y = R.top + 14 + i * 50;
+    paperShape(c, () => {
+      ctx.moveTo(R.x0 - 30, y + 10);
+      for (let x = R.x0 - 30; x <= R.x1 + 30; x += 30) ctx.quadraticCurveTo(x + 15, y + Math.sin(state.t * 1.5 * sp + x * 0.03 + i) * 5, x + 30, y + 6);
+      ctx.lineTo(R.x1 + 30, y + 54); ctx.lineTo(R.x0 - 30, y + 54);
+    }, 1);
+  });
+  // the two banks: grass paper over earth, a wooden jetty at each
+  for (const side of [0, 1]) {
+    const x0 = side === 0 ? 0 : R.x1 + 4, x1 = side === 0 ? R.x0 - 4 : W;
+    paperShape('#b08a60', () => { ctx.moveTo(x0, 350); ctx.lineTo(x1, 350); ctx.lineTo(x1 + (side ? 0 : 20), 580); ctx.lineTo(x0 - (side ? 20 : 0), 580); }, 2);
+    paperShape('#8fb069', () => { ctx.moveTo(x0, 334); for (let x = x0; x < x1; x += 40) ctx.quadraticCurveTo(x + 20, 326, x + 40, 334); ctx.lineTo(x1, 548); ctx.lineTo(x0, 548); }, 3);
+    paperShape('#a6c47c', () => { ctx.moveTo(x0, 342); for (let x = x0; x < x1; x += 40) ctx.quadraticCurveTo(x + 20, 336, x + 40, 342); ctx.lineTo(x1, 356); ctx.lineTo(x0, 356); }, 1);
+    const jx = side === 0 ? R.x0 - 40 : R.x1 - 30;
+    paperShape('#d9b98c', () => { ctx.rect(jx, 424, 70, 12); }, 2);
+    ctx.fillStyle = '#a07a4e'; ctx.fillRect(jx + 6, 436, 6, 40); ctx.fillRect(jx + 58, 436, 6, 40);
+    ctx.strokeStyle = 'rgba(110,75,40,0.4)'; ctx.lineWidth = 1; ctx.beginPath(); for (let k = 1; k < 5; k++) { ctx.moveTo(jx + k * 14, 424); ctx.lineTo(jx + k * 14, 436); } ctx.stroke();
+  }
+  text('rive de départ', 180, 566, 15, '#3a2818', 'center', 700, SERIF);
+  text('rive d\'arrivée', W - 180, 566, 15, '#3a2818', 'center', 700, SERIF);
+}
+function drawBoat(x) {
+  const bob = Math.sin(state.t * 2.2) * 2;
+  ctx.save(); ctx.translate(x, BOAT_Y + bob);
+  const half = LV().cap >= 3 ? 96 : 80;
+  paperShape('#9a6a3c', () => { ctx.moveTo(-half - 12, -8); ctx.lineTo(half + 12, -8); ctx.quadraticCurveTo(half, 24, half - 26, 26); ctx.lineTo(-half + 26, 26); ctx.quadraticCurveTo(-half, 24, -half - 12, -8); }, 4);
+  ctx.fillStyle = '#c08a52'; ctx.fillRect(-half - 6, -8, 2 * half + 12, 7);
+  ctx.strokeStyle = 'rgba(70,45,25,0.35)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-half + 4, 8); ctx.lineTo(half - 4, 8); ctx.stroke();
+  // oars resting in the water, moving while the boat crosses
+  const rowing = state.anim ? Math.sin(state.anim.t * Math.PI * 6) * 0.35 : 0;
+  for (const s of [-1, 1]) { ctx.save(); ctx.translate(s * (half - 20), -4); ctx.rotate(s * (0.6 + rowing)); ctx.fillStyle = '#b5894f'; ctx.fillRect(-2, 0, 4, 46); ctx.fillRect(-6, 40, 12, 16); ctx.restore(); }
+  ctx.restore();
+  return bob;
+}
+function drawPerson(id, bob = 0, glow = false, jump = 0) {
+  const p = person(id), q = state.pos[id], side = state.st.at[id], flip = side === 1;
+  if (glow) { ctx.save(); ctx.globalAlpha = 0.35 + 0.25 * Math.sin(state.t * 6); ctx.fillStyle = '#ffd43b'; ctx.beginPath(); ctx.ellipse(q.x, q.y - 42 + bob, 44, 54, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+  PPL.draw(ctx, p.kind, q.x, q.y + bob - jump, PS, { flip });
+}
+function bubble() {
+  const b = state.bubble; if (!b) return;
+  ctx.save(); ctx.globalAlpha = Math.min(1, b.t * 3);
+  ctx.font = `700 18px ${FONT}`; const w = Math.max(250, Math.min(700, ctx.measureText(b.text).width + 48)), h = b.pair ? 112 : 62;
+  const x = Math.max(16, Math.min(W - w - 16, b.x - w / 2)), y = b.kind === 'danger' ? 176 : 222;
+  paperCard(x, y, w, h, 16, b.kind === 'danger' ? '#fff0eb' : b.kind === 'hint' ? '#e7f5ff' : '#fff9db', 5);
+  ctx.fillStyle = b.kind === 'danger' ? '#fff0eb' : b.kind === 'hint' ? '#e7f5ff' : '#fff9db'; ctx.beginPath(); ctx.moveTo(b.x - 12, y + h - 1); ctx.lineTo(b.x + 12, y + h - 1); ctx.lineTo(b.x, y + h + 18); ctx.closePath(); ctx.fill();
+  if (b.pair) { // who would eat whom, in small drawings
+    PPL.draw(ctx, b.pair[0], x + w / 2 - 60, y + 60, 0.8); PPL.draw(ctx, b.pair[1], x + w / 2 + 60, y + 60, 0.8, { flip: true });
+    ctx.strokeStyle = '#c4553a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x + w / 2 - 22, y + 38); ctx.lineTo(x + w / 2 + 22, y + 38); ctx.lineTo(x + w / 2 + 14, y + 31); ctx.moveTo(x + w / 2 + 22, y + 38); ctx.lineTo(x + w / 2 + 14, y + 45); ctx.stroke();
+  }
+  text(b.text, x + w / 2, y + h - 24, 18, INK, 'center', 700);
+  ctx.restore();
+}
+function star(x, y, r, on) {
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.5 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = on ? '#fcc419' : 'rgba(176,138,96,0.25)'; ctx.fill(); ctx.strokeStyle = on ? '#e67700' : 'rgba(139,106,69,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function button(b, fill = PAPER, enabled = true) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.55;
+  paperCard(b.x, b.y, b.w, b.h, 12, fill, enabled ? 3 : 1); ctx.restore();
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 11 ? 18 : b.w > 300 ? 24 : 20, enabled ? INK : MUTED, 'center', 700);
+}
+function notebookIcon(x, y) {
+  ctx.save(); ctx.translate(x, y); ctx.fillStyle = '#4f7aa8'; rrect(-12, -2, 24, 22, 3); ctx.fill();
+  ctx.fillStyle = '#fbf3e4'; ctx.fillRect(-7, 3, 14, 3); ctx.fillRect(-7, 9, 10, 2);
+  ctx.strokeStyle = '#2f5277'; ctx.lineWidth = 2; ctx.beginPath(); for (let i = 0; i < 4; i++) { ctx.moveTo(-12, 1 + i * 5); ctx.lineTo(-16, 1 + i * 5); } ctx.stroke(); ctx.restore();
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable(); drawLand();
+  const L = LV(), won = state.phase === 'won';
+  const bob = drawBoat(boatX());
+  // passengers: bank ones by row (back first), then the ones aboard
+  const ids = L.people.map(p => p.id);
+  const onBank = ids.filter(id => !state.boatPeople.includes(id)).sort((a, b) => state.pos[a].y - state.pos[b].y);
+  for (const id of onBank) {
+    const jump = won ? Math.max(0, Math.sin(state.winT * 7 + ids.indexOf(id) * 1.3)) * 18 : 0;
+    drawPerson(id, 0, state.hintWho && state.hintWho.includes(id), jump);
+  }
+  for (const id of state.boatPeople) drawPerson(id, bob, state.hintWho && state.hintWho.includes(id));
+  // numbers for the keyboard, on each passenger's feet
+  if (!won) ids.forEach((id, n) => { if (n < 9) { const q = state.pos[id], b = state.boatPeople.includes(id) ? bob : 0; ctx.fillStyle = 'rgba(251,243,228,0.92)'; ctx.beginPath(); ctx.arc(q.x - 30, q.y - 4 + b, 10, 0, Math.PI * 2); ctx.fill(); text(String(n + 1), q.x - 30, q.y - 3 + b, 13, INK, 'center', 700); } });
+  if (won) drawParty();
+  bubble();
+  // header
+  text(TITLE, 24, 36, 30, INK, 'left', 700, SERIF);
+  ctx.fillStyle = '#4f7aa8'; paperCard(BTN.book.x, BTN.book.y, BTN.book.w, BTN.book.h, 12, PAPER, 3); notebookIcon(BTN.book.x + 32, BTN.book.y + 13); text(BTN.book.label, BTN.book.x + 92, BTN.book.y + 24, 19, INK, 'center', 700);
+  text(`${CHAPTERS[L.chapter]} · ${state.level + 1}. ${L.name}`, W / 2 + 40, 36, 22, INK, 'center', 700, SERIF);
+  // the card of rules, and the counters
+  paperCard(20, 610, 810, 102, 14, PAPER, 3);
+  text('Fais traverser tout le monde.', 40, 632, 18, INK, 'left', 700);
+  const rules = rulesOf(L);
+  ctx.font = `600 16px ${FONT}`;
+  let lx = 40, ly = 660;
+  for (const r of rules) { const w = ctx.measureText(r).width; if (lx + w > 810) { lx = 40; ly += 26; } text(r, lx, ly, 16, '#5e4a33', 'left', 600); lx += w + 22; }
+  text(`Traversées : ${state.crossings}`, 812, 632, 18, INK, 'right', 700);
+  for (let s = 0; s < 3; s++) star(476 + s * 26, 632, 10, s < starsOf(state.level));
+  text(`objectif ${MIN[state.level]} traversées`, 552, 632, 15, MUTED, 'left', 600);
+  button(BTN.cross, '#d3f9d8', !won && !state.anim);
+  button(BTN.undo, PAPER, !won && state.history.length > 0); button(BTN.restart, PAPER, !won); button(BTN.hint, '#e7f5ff', !won);
+}
+function drawParty() {
+  const k = state.winT;
+  // paper confetti over the far bank
+  for (let i = 0; i < 40; i++) {
+    const x = 920 + ((i * 97 + 13) % 340), fall = (k * 90 + i * 37) % 360, y = 90 + fall, col = ['#c4553a', '#d9b43c', '#7d9a6e', '#4f7aa8', '#d58f98'][i % 5];
+    ctx.save(); ctx.translate(x + Math.sin(k * 3 + i) * 10, y); ctx.rotate(k * 2 + i); ctx.fillStyle = col; ctx.fillRect(-4, -2, 8, 4); ctx.restore();
+  }
+  if (k < tune.party_time) return;
+  const a = Math.min(1, (k - tune.party_time) * 3);
+  ctx.save(); ctx.globalAlpha = a;
+  paperCard(430, 150, 420, 240, 18, '#fff9db', 8);
+  text('Tout le monde a traversé !', 640, 190, 26, INK, 'center', 700, SERIF);
+  for (let s = 0; s < 3; s++) star(600 + s * 40, 240, 16, s < state.earned);
+  text(`${state.crossings} traversées · objectif ${MIN[state.level]}`, 640, 282, 18, MUTED, 'center', 600);
+  button(BTN.next, '#d3f9d8'); button(BTN.again);
+  ctx.restore();
+}
+function drawBook() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text(TITLE, W / 2, 46, 44, INK, 'center', 700, SERIF);
+  text('Le carnet de voyage : chaque traversée réussie colore sa page.', W / 2, 88, 19, MUTED, 'center', 600);
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 16; ctx.shadowOffsetY = 8;
+  rrect(40, 112, 1200, 590, 18); ctx.fillStyle = '#4f7aa8'; ctx.fill(); ctx.restore();
+  rrect(56, 122, 1168, 570, 12); ctx.fillStyle = '#fbf3e4'; ctx.fill();
+  ctx.strokeStyle = 'rgba(79,122,168,0.18)'; ctx.lineWidth = 1; ctx.beginPath(); for (let y = 150; y < 690; y += 24) { ctx.moveTo(60, y); ctx.lineTo(1220, y); } ctx.stroke();
+  CHAPTERS.forEach((c, i) => {
+    const y = 138 + i * 186, done = LEVELS.filter((L, j) => L.chapter === i && starsOf(j)).length, total = LEVELS.filter(L => L.chapter === i).length;
+    text(`Chapitre ${i + 1}`, 76, y + 50, 16, MUTED, 'left', 700);
+    text(c, 76, y + 80, 24, INK, 'left', 700, SERIF);
+    text(`${done} / ${total}`, 76, y + 112, 16, MUTED, 'left', 700);
+  });
+  for (const pg of pages()) {
+    const L = LEVELS[pg.lvl], got = starsOf(pg.lvl);
+    paperCard(pg.x, pg.y, pg.w, pg.h, 10, got ? '#fffaf0' : '#f3e8d2', got ? 4 : 2);
+    // the page's little scene: a strip of river and the passengers who cross it
+    ctx.save(); rrect(pg.x + 8, pg.y + 8, pg.w - 16, 96, 8); ctx.clip();
+    ctx.fillStyle = got ? '#e6eef0' : '#efe6d4'; ctx.fillRect(pg.x, pg.y, pg.w, 110);
+    ctx.fillStyle = got ? '#8fb8cf' : '#ddd0b8'; ctx.fillRect(pg.x, pg.y + 78, pg.w, 30);
+    ctx.fillStyle = got ? '#8fb069' : '#d6c9ad'; ctx.fillRect(pg.x, pg.y + 70, pg.w, 10);
+    const n = L.people.length, sc = n > 5 ? 0.55 : 0.65, gap = Math.min(40, (pg.w - 40) / n);
+    L.people.forEach((p, k) => PPL.draw(ctx, p.kind, pg.x + pg.w / 2 + (k - (n - 1) / 2) * gap, pg.y + 78, sc, { ink: !got }));
+    ctx.restore();
+    text(`${pg.lvl + 1}. ${L.name}`, pg.x + 12, pg.y + 122, L.name.length > 24 ? 13 : 15, got ? INK : MUTED, 'left', 700, SERIF);
+    for (let k = 0; k < 3; k++) star(pg.x + 22 + k * 24, pg.y + 148, 8, k < got);
+    text(`objectif ${MIN[pg.lvl]}`, pg.x + pg.w - 12, pg.y + 148, 13, MUTED, 'right', 600);
+  }
+  text('Choisis une page · Entrée : la prochaine traversée', W / 2, 711, 14, MUTED, 'center', 600);
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures de La Traversée', W / 2, 44, 34, INK, 'center', 700, SERIF);
+  PPL.KINDS.forEach((k, i) => {
+    const x = 110 + (i % 7) * 176, y = 220 + Math.floor(i / 7) * 220;
+    paperCard(x - 70, y - 120, 140, 160, 12, '#fffaf0', 3);
+    PPL.draw(ctx, k, x, y, 1.4);
+    text(PPL.NAMES[k] + (k === 'loupm' ? ' (troupeau)' : ''), x, y + 24, 15, INK, 'center', 700, SERIF);
+  });
+  ctx.save(); state.level = 1; ctx.translate(-240, 160); drawBoat(880); ctx.restore();
+  text('La barque', 640, 690, 15, INK, 'center', 700, SERIF);
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 10, 14, MUTED, 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+loadLevel(Math.max(0, Math.min(LEVELS.length - 1, Number(params.get('level') || 1) - 1)));
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

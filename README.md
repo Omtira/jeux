@@ -1,6 +1,6 @@
 # Jeux
 
-11 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants et 3 casse-têtes pour tous les âges.
+12 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants et 4 casse-têtes pour tous les âges.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -35,6 +35,7 @@ Pour tous les âges : des énigmes à solution unique, sans chrono, avec un reto
 | <img src="img/tuyaux-du-jardin.png" width="160" alt=""> | [Les Tuyaux du Jardin](https://omtira.github.io/jeux/tuyaux-du-jardin/) | Fais tourner les tuyaux de papier pour amener l’eau du puits jusqu’à chaque fleur. 15 niveaux en 3 jardins. | Souris, doigt ou clavier · tous âges |
 | <img src="img/taquin-peint.png" width="160" alt=""> | [Le Taquin Peint](https://omtira.github.io/jeux/taquin-peint/) | Fais glisser les tuiles de 12 tableaux en papier découpé pour les reconstituer, et remplis ta galerie. Du 3×3 au 5×5. | Souris, doigt ou clavier · tous âges |
 | <img src="img/ombres-chinoises.png" width="160" alt=""> | [Les Ombres Chinoises](https://omtira.github.io/jeux/ombres-chinoises/) | Remplis une ombre projetée avec les 7 pièces du tangram : une fois pleine, elle prend vie et rejoint ton livre. 20 silhouettes. | Souris, doigt ou clavier · tous âges |
+| <img src="img/la-traversee.png" width="160" alt=""> | [La Traversée](https://omtira.github.io/jeux/la-traversee/) | Le loup, la chèvre et le chou, puis la ferme et les moutons : fais traverser tout le monde sans laisser seuls ceux qui se mangent. 12 niveaux. | Souris, doigt ou clavier · tous âges |
 
 ## Bon à savoir
 

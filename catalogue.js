@@ -131,4 +131,16 @@ window.CATALOGUE = [
     etoilesCle: 'ombres-chinoises-stars',
     etoilesMot: ['silhouette trouvée', 'silhouettes trouvées'],
   },
+  {
+    titre: 'La Traversée',
+    dossier: 'la-traversee',
+    image: 'img/la-traversee.png',
+    pitch: 'Le loup, la chèvre et le chou, puis la ferme et les moutons : fais traverser tout le monde sans laisser seuls ceux qui se mangent. 12 niveaux.',
+    controles: 'Souris, doigt ou clavier · tous âges',
+    tags: ['Casse-tête', 'Logique', 'Tous âges'],
+    ajoute: '2026-12-02',
+    rubrique: 'Casse-têtes',
+    etoilesCle: 'la-traversee-stars',
+    etoilesMot: ['traversée réussie', 'traversées réussies'],
+  },
 ];
