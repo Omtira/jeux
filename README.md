@@ -1,6 +1,6 @@
 # Jeux
 
-15 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges et 1 jeu de plateau du monde, à deux ou contre l'ordinateur.
+16 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges et 2 jeux de plateau du monde, à deux ou contre l'ordinateur.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -46,6 +46,7 @@ Des jeux de plateau traditionnels venus de différents pays, à jouer à deux su
 | | Jeu | Le principe | Commandes |
 |---|---|---|---|
 | <img src="img/pipopipette.png" width="160" alt=""> | [La Pipopipette](https://omtira.github.io/jeux/pipopipette/) | Le jeu des points et des carrés, décrit en 1889 par Édouard Lucas : pose des bâtons entre les clous, ferme les carrés et gagne leurs pierres. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
+| <img src="img/morpion-geant.png" width="160" alt=""> | [Le Morpion géant](https://omtira.github.io/jeux/morpion-geant/) | Neuf morpions dans un grand : la case où tu joues envoie l'autre dans le petit morpion à la même place. Gagnes-en trois en ligne. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
 
 ## Bon à savoir
 

@@ -179,4 +179,16 @@ window.CATALOGUE = [
     etoilesCle: 'pipopipette-stars',
     etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
   },
+  {
+    titre: 'Le Morpion géant',
+    dossier: 'morpion-geant',
+    image: 'img/morpion-geant.png',
+    pitch: 'Neuf morpions dans un grand : la case où tu joues envoie l\'autre dans le petit morpion à la même place. Gagnes-en trois en ligne. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · dès 7 ans',
+    tags: ['Jeu de plateau', 'Stratégie', 'À deux'],
+    ajoute: '2026-12-02',
+    rubrique: 'Jeux du Monde',
+    etoilesCle: 'morpion-geant-stars',
+    etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
+  },
 ];
