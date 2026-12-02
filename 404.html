@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page introuvable · Catalogue de jeux</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/jeux/favicon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #050817; --bg2: #0b1433; --edge: #1a2a5c; --cyan: #3fe0ff; --text: #e8fbff; --muted: #9fc6dd; --gold: #ffd24a; --magenta: #ff2bd6; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px 16px;
+    color: var(--text); font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; text-align: center;
+    background:
+      linear-gradient(rgba(60,110,210,.08) 1px, transparent 1px) 0 0 / 64px 64px,
+      linear-gradient(90deg, rgba(60,110,210,.08) 1px, transparent 1px) 0 0 / 64px 64px,
+      linear-gradient(180deg, var(--bg2), var(--bg) 40%, var(--bg));
+  }
+  main { max-width: 760px; }
+  .code { margin: 0; font-size: clamp(96px, 22vw, 180px); font-weight: 900; line-height: .9; letter-spacing: .04em; color: var(--text); text-shadow: 0 0 24px rgba(63,224,255,.55), 0 0 2px var(--cyan); }
+  .code span { color: var(--magenta); text-shadow: 0 0 24px rgba(255,43,214,.55); }
+  h1 { margin: 18px 0 8px; font-size: clamp(26px, 5vw, 38px); font-weight: 800; }
+  p { margin: 0; color: var(--muted); font-size: 18px; line-height: 1.5; }
+  .home { display: inline-block; margin: 28px 0 36px; padding: 14px 28px; color: #031018; background: var(--cyan); font-weight: 800; font-size: 19px; text-decoration: none; border-radius: 4px; box-shadow: 0 0 18px -4px var(--cyan); }
+  .home:hover { background: #8ff0ff; }
+  a:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+  h2 { margin: 0 0 14px; font-size: 18px; font-weight: 700; color: var(--muted); }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; text-align: left; }
+  li a { display: flex; align-items: center; gap: 12px; padding: 10px 14px; color: var(--text); text-decoration: none; font-weight: 700; border: 1px solid var(--edge); border-radius: 6px; background: rgba(8,16,48,.8); }
+  li a:hover { border-color: var(--cyan); }
+  li img { flex: none; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <p class="code">4<span>0</span>4</p>
+  <h1>Cette page n'existe pas</h1>
+  <p>L'adresse est peut-être mal tapée, ou le jeu a changé de place.</p>
+  <a class="home" href="/jeux/">Retour au catalogue</a>
+  <nav aria-label="Les jeux">
+    <h2>Ou va directement à un jeu :</h2>
+    <ul>
+      <li><a href="/jeux/gravity-run/"><img src="/jeux/gravity-run/favicon.svg" alt="" width="28" height="28">Gravity Run</a></li>
+      <li><a href="/jeux/tunnel-quatre-faces/"><img src="/jeux/tunnel-quatre-faces/favicon.svg" alt="" width="28" height="28">Tunnel Quatre Faces</a></li>
+      <li><a href="/jeux/robot-codeur/"><img src="/jeux/robot-codeur/favicon.svg" alt="" width="28" height="28">Robot Codeur</a></li>
+      <li><a href="/jeux/memo-constellations/"><img src="/jeux/memo-constellations/favicon.svg" alt="" width="28" height="28">Mémo-Constellations</a></li>
+      <li><a href="/jeux/balance-du-marche/"><img src="/jeux/balance-du-marche/favicon.svg" alt="" width="28" height="28">La Balance du Marché</a></li>
+      <li><a href="/jeux/jardin-a-pousser/"><img src="/jeux/jardin-a-pousser/favicon.svg" alt="" width="28" height="28">Le Jardin à Pousser</a></li>
+      <li><a href="/jeux/mots-en-fusee/"><img src="/jeux/mots-en-fusee/favicon.svg" alt="" width="28" height="28">Mots en Fusée</a></li>
+      <li><a href="/jeux/detective-des-formes/"><img src="/jeux/detective-des-formes/favicon.svg" alt="" width="28" height="28">Le Détective des Formes</a></li>
+    </ul>
+  </nav>
+</main>
+</body>
+</html>
