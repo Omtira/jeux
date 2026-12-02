@@ -1,0 +1,636 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Un joueur de tout âge prend-il plaisir à chercher, et l'animation de l'ombre récompense-t-elle assez pour donner envie de remplir le livre ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Les Ombres Chinoises</title>
+<meta name="description" content="Remplis une ombre projetée avec les 7 pièces du tangram : une fois pleine, elle prend vie et rejoint ton livre. 20 silhouettes.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Les Ombres Chinoises">
+<meta property="og:description" content="Remplis une ombre projetée avec les 7 pièces du tangram : une fois pleine, elle prend vie et rejoint ton livre. 20 silhouettes.">
+<meta property="og:url" content="https://omtira.github.io/jeux/ombres-chinoises/">
+<meta property="og:image" content="https://omtira.github.io/jeux/ombres-chinoises/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Les Ombres Chinoises">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/ombres-chinoises/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #efe3cc; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="shapes.js"></script>
+<script src="figures.js"></script>
+<script src="solutions.js"></script>
+<script>
+'use strict';
+// Les Ombres Chinoises: fill a shadow on the sheet with the seven paper pieces of the tangram.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Les Ombres Chinoises';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32: the pieces' starting turns on the table
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 31;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const TG = window.TANGRAM, LEVELS = window.FIGURES.LIST, THEMES = window.FIGURES.THEMES, REFS = window.SOLUTIONS;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', SHADOW = '#2f2119', MUTED = '#8b6a45';
+// The seven papers: brick, ochre, sage, slate, powder pink, mustard, plum.
+const PAPERS = { L: ['#c4553a', '#d39a3a'], M: ['#7d9a6e'], S: ['#5a7591', '#d58f98'], Q: ['#d9b43c'], P: ['#7b4f78'] };
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.28)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, k) => { const A = hex(a), B = hex(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * k)).join(',')})`; };
+
+// ---- Input: keys, and pointer events queued for the fixed step -----------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e), button: e.button }); });
+addEventListener('pointermove', e => { if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('pointerup', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('pointercancel', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: paper and wood -------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function rustle(dur, vol, freq) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.9; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  pick() { rustle(0.07, 0.22, 2600); },                                        // paper lifted
+  drop() { rustle(0.06, 0.25, 1200); tone(200, 0.07, 'triangle', 0.07); },    // paper laid on wood
+  fit() { tone(392, 0.12, 'sine', 0.07); tone(587, 0.16, 'sine', 0.05, 0.05); }, // a piece lands inside the shadow
+  turn() { rustle(0.05, 0.18, 1800); tone(520, 0.04, 'triangle', 0.05); },
+  undo() { rustle(0.06, 0.2, 1400); },
+  hint() { tone(880, 0.35, 'sine', 0.06); tone(1320, 0.4, 'sine', 0.04, 0.08); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.1, i * 0.13)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved stars -------------------------------------------------------------------------------
+let saved = { niveaux: [] };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('ombres-chinoises-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('ombres-chinoises-stars', JSON.stringify(saved)); } catch (e) {} }
+const starsOf = i => saved.niveaux[i] || 0;
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const STAGE = { x: 22, y: 70, w: 694, h: 634 }, DRAPE = { x: 46, y: 98, w: 646, h: 582 };
+const INFO = { x: 736, y: 70, w: 522, h: 124 }, TRAY = { x: 736, y: 206, w: 522, h: 340 };
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BTN = {
+  book: { x: 1108, y: 12, w: 150, h: 46, label: 'Le livre' },
+  undo: { x: 736, y: 560, w: 124, h: 56, label: 'Retour' },
+  restart: { x: 868, y: 560, w: 124, h: 56, label: 'Recommencer' },
+  hint: { x: 1000, y: 560, w: 124, h: 56, label: 'Indice' },
+  flip: { x: 1132, y: 560, w: 126, h: 56, label: 'Retourner' },
+  next: { x: 758, y: 446, w: 250, h: 56, label: 'Silhouette suivante' },
+  again: { x: 1020, y: 446, w: 216, h: 56, label: 'Recommencer' },
+};
+// The book: two pages, two themes a page, five silhouettes a theme.
+function slots() {
+  return LEVELS.map((f, i) => {
+    const page = f.theme >> 1, row = f.theme & 1, k = LEVELS.slice(0, i).filter(g => g.theme === f.theme).length;
+    return { lvl: i, x: 104 + page * 556 + k * 104, y: 196 + row * 248, w: 96, h: 180 };
+  });
+}
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', level: 0, pieces: [], sel: 0, drag: null, history: [], hints: [], phase: 'play', winT: 0, earned: 0, U: 48, ox: 0, oy: 0, target: new Set(), covered: 0, flash: 0 };
+}
+const LV = () => LEVELS[state.level];
+const orientOf = (t, w, h) => TG.ORIENT[t].map((o, i) => ({ o, i })).filter(z => (w == null || z.o.w === w) && (h == null || z.o.h === h)).map(z => z.i);
+function loadLevel(i) {
+  state.level = i;
+  seed = (Number(params.get('seed')) || CONFIG.seed) * 101 + i * 7919;
+  const f = LV(), all = f.polys.flat();
+  const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  const U = Math.min(tune.unit_max, Math.floor((DRAPE.w - 70) / (x1 - x0)), Math.floor((DRAPE.h - 70) / (y1 - y0)));
+  state.U = U; state.ox = DRAPE.x + DRAPE.w / 2 - (x0 + (x1 - x0) / 2) * U; state.oy = DRAPE.y + DRAPE.h / 2 - (y0 + (y1 - y0) / 2) * U;
+  state.target = new Set(TG.quarters(f.polys));
+  // the seven pieces wait on the wooden table, each a little turned
+  const gx = Math.ceil((TRAY.x + 18 - state.ox) / U), gy = Math.ceil((TRAY.y + 12 - state.oy) / U);
+  const pick = list => list[Math.floor(rng() * list.length)];
+  const lay = [['L', 0, 0, orientOf('L', 4, 2)], ['L', 5, 0, orientOf('L', 4, 2)], ['M', 0, 3, orientOf('M')], ['Q', 2, 3, orientOf('Q')], ['P', 6, 3, orientOf('P', 3, 1)], ['S', 6, 4, orientOf('S', 2, 1)], ['S', 4, 4, orientOf('S', 2, 1)]]; // 9 by 5 grid cells
+  const count = {};
+  state.pieces = lay.map(([t, x, y, os], id) => { const k = count[t] = (count[t] || 0) + 1; return { id, t, o: pick(os), x: gx + x, y: gy + y, color: PAPERS[t][k - 1], anim: null, fit: false }; });
+  state.home = state.pieces.map(p => ({ o: p.o, x: p.x, y: p.y }));
+  state.sel = 0; state.drag = null; state.history = []; state.hints = []; state.phase = 'play'; state.winT = 0; state.earned = 0; state.flash = 0;
+  measure();
+  events.push({ type: 'level', level: i + 1, name: f.name });
+}
+const snapshot = () => state.pieces.map(p => ({ id: p.id, o: p.o, x: p.x, y: p.y }));
+function remember() { state.history.push(snapshot()); if (state.history.length > 400) state.history.shift(); }
+function restore(snap) {
+  const byId = {}; state.pieces.forEach(p => { byId[p.id] = p; });
+  state.pieces = snap.map(s => Object.assign(byId[s.id], { o: s.o, x: s.x, y: s.y, anim: null }));
+}
+const pieceById = id => state.pieces.find(p => p.id === id);
+const quartersOf = p => TG.placedQuarters(p.t, p.o, p.x, p.y);
+// How much of the shadow is covered, and is it covered exactly (nothing outside, nothing twice)?
+function measure() {
+  const c = new Map();
+  for (const p of state.pieces) { let inShadow = true; for (const k of quartersOf(p)) { c.set(k, (c.get(k) || 0) + 1); if (!state.target.has(k)) inShadow = false; } p.fit = inShadow; }
+  let covered = 0, exact = c.size === state.target.size;
+  for (const [k, n] of c) { if (state.target.has(k)) covered++; if (n !== 1 || !state.target.has(k)) exact = false; }
+  state.covered = covered;
+  return exact;
+}
+function checkWin() {
+  if (!measure() || state.phase !== 'play') return;
+  const used = state.hints.length;
+  state.earned = used === 0 ? 3 : used <= tune.stars2_hints ? 2 : 1;
+  if (state.earned > starsOf(state.level)) { saved.niveaux[state.level] = state.earned; save(); }
+  state.score = saved.niveaux.filter(Boolean).length;
+  state.phase = 'won'; state.winT = 0; state.drag = null; sfx.win();
+  events.push({ type: 'win', level: state.level + 1, hints: used, stars: state.earned });
+}
+// Turn a quarter turn clockwise about the piece's centre, or flip the parallelogram; keep it on the grid.
+function reorient(p, o2, kind) {
+  const O = TG.ORIENT[p.t][p.o], O2 = TG.ORIENT[p.t][o2], cx = p.x + O.cx, cy = p.y + O.cy;
+  p.o = o2; p.x = Math.round(cx - O2.cx); p.y = Math.round(cy - O2.cy); clampPiece(p);
+  p.anim = { kind, t: 0 };
+}
+function turnPiece(p) { if (state.phase !== 'play') return; remember(); reorient(p, TG.turned(p.t, p.o), 'turn'); sfx.turn(); events.push({ type: 'turn', piece: p.t }); afterMove(p); }
+function flipPiece(p) { if (state.phase !== 'play' || p.t !== 'P') { sfx.tap(); return; } remember(); reorient(p, TG.flipped(p.t, p.o), 'flip'); sfx.turn(); afterMove(p); }
+function clampPiece(p) {
+  const O = TG.ORIENT[p.t][p.o], U = state.U;
+  p.x = Math.max(Math.ceil((4 - state.ox) / U), Math.min(Math.floor((W - 4 - state.ox) / U) - O.w, p.x));
+  p.y = Math.max(Math.ceil((64 - state.oy) / U), Math.min(Math.floor((H - 4 - state.oy) / U) - O.h, p.y));
+}
+function movePiece(p, dx, dy) { if (state.phase !== 'play') return; remember(); const fx0 = p.x, fy0 = p.y; p.x += dx; p.y += dy; clampPiece(p); p.anim = { kind: 'move', t: 0, fx: fx0, fy: fy0 }; sfx.drop(); afterMove(p); }
+function afterMove(p) { const was = p.fit; measure(); if (p.fit && !was) { sfx.fit(); state.flash = 0.4; } checkWin(); }
+function undo() { if (state.phase !== 'play' || !state.history.length) return; restore(state.history.pop()); measure(); sfx.undo(); }
+function restart() { if (state.phase === 'won') { loadLevel(state.level); sfx.tap(); return; } remember(); restore(state.home.map((h, id) => ({ id, ...h }))); measure(); sfx.undo(); }
+function hint() {
+  if (state.phase !== 'play') return;
+  const ref = REFS[state.level] || [];
+  const sig = q => q.slice().sort((a, b) => a - b).join(',');
+  const placed = new Set(state.pieces.map(p => p.t + ':' + sig(quartersOf(p))));
+  const r = ref.findIndex((s, i) => !state.hints.includes(i) && !placed.has(s.t + ':' + sig(TG.placedQuarters(s.t, s.o, s.x, s.y))));
+  if (r < 0) { sfx.tap(); return; }
+  state.hints.push(r); sfx.hint(); events.push({ type: 'hint', piece: ref[r].t });
+}
+
+// ---- Pointer: pick up, drag, drop, or tap to turn -----------------------------------------------
+const pieceAt = (x, y) => {
+  for (let i = state.pieces.length - 1; i >= 0; i--) {
+    const p = state.pieces[i], poly = TG.placedPoly(p.t, p.o, p.x, p.y).map(([gx, gy]) => [state.ox + gx * state.U, state.oy + gy * state.U]);
+    if (TG.inPoly(x, y, poly)) return p;
+  }
+  return null;
+};
+function pointerPlay(ev) {
+  if (ev.kind === 'down') {
+    if (inside(ev, BTN.book)) { scene = 'title'; sfx.tap(); return; }
+    if (state.phase === 'won') {
+      if (inside(ev, BTN.next)) nextLevel();
+      else if (inside(ev, BTN.again)) { loadLevel(state.level); sfx.tap(); }
+      return;
+    }
+    if (inside(ev, BTN.undo)) return undo();
+    if (inside(ev, BTN.restart)) return restart();
+    if (inside(ev, BTN.hint)) return hint();
+    if (inside(ev, BTN.flip)) { const p = pieceById(state.sel); if (p) flipPiece(p); return; }
+    const p = pieceAt(ev.x, ev.y);
+    if (!p) return;
+    state.pieces.splice(state.pieces.indexOf(p), 1); state.pieces.push(p); // to the top of the pile
+    state.sel = p.id;
+    state.drag = { id: p.id, sx: ev.x, sy: ev.y, offx: state.ox + p.x * state.U - ev.x, offy: state.oy + p.y * state.U - ev.y, px: 0, py: 0, moved: false, before: snapshot() };
+    sfx.pick();
+  } else if (ev.kind === 'move' && state.drag) {
+    const d = state.drag;
+    if (!d.moved && Math.hypot(ev.x - d.sx, ev.y - d.sy) > tune.tap_slop) d.moved = true;
+    d.px = ev.x + d.offx; d.py = ev.y + d.offy;
+  } else if (ev.kind === 'up' && state.drag) {
+    const d = state.drag, p = pieceById(d.id); state.drag = null;
+    if (!p) return;
+    if (!d.moved) { turnPiece(p); return; }
+    const x = Math.round((d.px - state.ox) / state.U), y = Math.round((d.py - state.oy) / state.U);
+    if (x !== p.x || y !== p.y) { state.history.push(d.before); if (state.history.length > 400) state.history.shift(); }
+    p.x = x; p.y = y; clampPiece(p);
+    p.anim = { kind: 'drop', t: 0, px: d.px, py: d.py };
+    sfx.drop(); events.push({ type: 'drop', piece: p.t, x: p.x, y: p.y }); afterMove(p);
+  }
+}
+function nextLevel() {
+  if (state.level + 1 >= LEVELS.length) { scene = 'title'; sfx.tap(); return; }
+  loadLevel(state.level + 1); sfx.tap();
+}
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) if (ev.kind === 'down') { const s = slots().find(s => inside(ev, s)); if (s) { loadLevel(s.lvl); scene = 'play'; sfx.tap(); } }
+      if (pressed('Enter') || pressed('Space')) { let i = 0; while (i < LEVELS.length - 1 && starsOf(i)) i++; loadLevel(i); scene = 'play'; }
+    },
+    draw() { drawBook(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt; state.flash = Math.max(0, state.flash - dt);
+      for (const p of state.pieces) if (p.anim) { p.anim.t += dt / (p.anim.kind === 'turn' || p.anim.kind === 'flip' ? tune.turn_time : tune.move_time); if (p.anim.t >= 1) p.anim = null; }
+      if (state.phase === 'won') state.winT += dt;
+      for (const ev of pointer.splice(0)) pointerPlay(ev);
+      if (scene !== 'play') return;
+      const sel = pieceById(state.sel);
+      if (pressed('Tab')) { const i = state.pieces.findIndex(p => p.id === state.sel); state.sel = state.pieces[(i + 1) % state.pieces.length].id; sfx.tap(); }
+      if (sel && !state.drag) {
+        if (pressed('ArrowLeft')) movePiece(sel, -1, 0);
+        if (pressed('ArrowRight')) movePiece(sel, 1, 0);
+        if (pressed('ArrowUp')) movePiece(sel, 0, -1);
+        if (pressed('ArrowDown')) movePiece(sel, 0, 1);
+        if (pressed('KeyR') || pressed('Space')) turnPiece(sel);
+        if (pressed('KeyF')) flipPiece(sel);
+      }
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('KeyH')) hint();
+      if (pressed('Escape')) scene = 'title';
+      if (pressed('Enter') && state.phase === 'won') nextLevel();
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: a shadow theatre of wood and paper --------------------------------------------------
+function drawTable() {
+  ctx.fillStyle = '#efe3cc'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(176,138,96,0.08)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+function wood(x, y, w, h, r = 18, plank = 70) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 18; ctx.shadowOffsetY = 8;
+  rrect(x, y, w, h, r); ctx.fillStyle = '#e3c193'; ctx.fill(); ctx.restore();
+  ctx.save(); rrect(x, y, w, h, r); ctx.clip();
+  for (let px = x, k = 0; px < x + w; px += plank, k++) {
+    ctx.fillStyle = k % 2 ? '#e7c89c' : '#dfbb8b'; ctx.fillRect(px, y, plank, h);
+    ctx.strokeStyle = 'rgba(139,106,69,0.3)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke();
+    ctx.strokeStyle = 'rgba(139,106,69,0.13)'; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let g = 0; g < 3; g++) { const gx = px + 12 + g * 18; ctx.moveTo(gx, y); ctx.bezierCurveTo(gx + 8, y + h * 0.3, gx - 8, y + h * 0.6, gx + 4, y + h); }
+    ctx.stroke();
+  }
+  ctx.restore(); rrect(x, y, w, h, r); ctx.lineWidth = 3; ctx.strokeStyle = '#b08a60'; ctx.stroke();
+}
+// The little theatre: a dark wooden frame, a lamp-lit paper sheet, a scalloped paper valance.
+function drawTheatre() {
+  const S = STAGE, D = DRAPE;
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.4)'; ctx.shadowBlur = CHEAP ? 0 : 20; ctx.shadowOffsetY = 10;
+  rrect(S.x, S.y, S.w, S.h, 20); ctx.fillStyle = '#9a6a3c'; ctx.fill(); ctx.restore();
+  ctx.save(); rrect(S.x, S.y, S.w, S.h, 20); ctx.clip();
+  for (let i = 0; i < 12; i++) { ctx.strokeStyle = 'rgba(70,45,25,0.18)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(S.x, S.y + 10 + i * 53); ctx.bezierCurveTo(S.x + 200, S.y + 30 + i * 53, S.x + 480, S.y - 10 + i * 53, S.x + S.w, S.y + 14 + i * 53); ctx.stroke(); }
+  ctx.restore();
+  rrect(S.x, S.y, S.w, S.h, 20); ctx.lineWidth = 3; ctx.strokeStyle = '#6e4626'; ctx.stroke();
+  // the sheet, lit from behind; the lamp breathes a little
+  const flick = 1 - tune.lamp_flicker * (0.5 + 0.5 * Math.sin(state.t * 7.3) * Math.sin(state.t * 2.9 + 1));
+  const g = ctx.createRadialGradient(D.x + D.w / 2, D.y + D.h * 0.42, 40, D.x + D.w / 2, D.y + D.h * 0.45, D.w * 0.75);
+  g.addColorStop(0, mix('#fff6df', '#f3e2bf', 1 - flick)); g.addColorStop(0.55, '#f4e3c0'); g.addColorStop(1, '#dcc196');
+  ctx.fillStyle = g; ctx.fillRect(D.x, D.y, D.w, D.h);
+  ctx.fillStyle = 'rgba(160,120,70,0.06)'; for (let i = 0; i < 90; i++) ctx.fillRect(D.x + (i * 151) % D.w, D.y + (i * 89) % D.h, 3, 1); // paper fibres
+  ctx.strokeStyle = 'rgba(110,70,38,0.55)'; ctx.lineWidth = 2; ctx.strokeRect(D.x, D.y, D.w, D.h);
+  // valance: scalloped red paper along the top, with its own soft shadow
+  ctx.save(); ctx.shadowColor = 'rgba(60,30,20,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 6; ctx.shadowOffsetY = 3;
+  ctx.beginPath(); ctx.moveTo(D.x - 4, D.y - 8);
+  const n = 13, step = (D.w + 8) / n;
+  for (let i = 0; i < n; i++) ctx.arc(D.x - 4 + step * (i + 0.5), D.y + 8, step / 2, Math.PI, 0, true);
+  ctx.lineTo(D.x + D.w + 4, D.y - 8); ctx.closePath(); ctx.fillStyle = '#a8432f'; ctx.fill(); ctx.restore();
+  ctx.strokeStyle = 'rgba(255,220,190,0.35)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(D.x, D.y + 2); ctx.lineTo(D.x + D.w, D.y + 2); ctx.stroke();
+  // two paper tassels hanging at the corners
+  for (const x of [D.x + 10, D.x + D.w - 10]) { ctx.fillStyle = '#d9b43c'; ctx.beginPath(); ctx.moveTo(x - 6, D.y + 18); ctx.lineTo(x + 6, D.y + 18); ctx.lineTo(x + 3, D.y + 44); ctx.lineTo(x - 3, D.y + 44); ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#a07f22'; ctx.lineWidth = 1; ctx.stroke(); }
+}
+const gx2px = ([x, y]) => [state.ox + x * state.U, state.oy + y * state.U];
+function pathPoly(pts) { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); }
+function drawShadow(alpha) { // the silhouette projected on the sheet
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha;
+  ctx.shadowColor = 'rgba(47,33,25,0.55)'; ctx.shadowBlur = CHEAP ? 0 : 7;
+  for (const poly of LV().polys) { pathPoly(poly.map(gx2px)); ctx.fillStyle = SHADOW; ctx.fill(); ctx.strokeStyle = SHADOW; ctx.lineWidth = 1.2; ctx.stroke(); }
+  ctx.restore();
+}
+function drawHelp() { // dotted lines of the pieces, on the first silhouettes
+  const i = state.level, ref = REFS[i] || [];
+  const show = i < tune.help_all_until ? ref : i < tune.help_some_until ? ref.filter(r => r.t === 'L') : [];
+  ctx.save(); ctx.setLineDash([6, 6]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(244,227,192,0.75)';
+  for (const r of show) { pathPoly(TG.placedPoly(r.t, r.o, r.x, r.y).map(gx2px)); ctx.stroke(); }
+  ctx.restore();
+}
+function drawHints() { // a hinted piece: its place, in its paper colour, dotted
+  const ref = REFS[state.level] || [];
+  for (const h of state.hints) {
+    const r = ref[h], col = PAPERS[r.t][0];
+    pathPoly(TG.placedPoly(r.t, r.o, r.x, r.y).map(gx2px));
+    ctx.save(); ctx.globalAlpha = 0.45 + 0.15 * Math.sin(state.t * 3); ctx.fillStyle = col; ctx.fill(); ctx.restore();
+    ctx.save(); ctx.setLineDash([7, 5]); ctx.lineWidth = 2.5; ctx.strokeStyle = PAPER; ctx.stroke(); ctx.restore();
+  }
+}
+function paperPiece(pts, color, lifted, selected) {
+  pathPoly(pts);
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.4)'; ctx.shadowBlur = CHEAP ? 0 : lifted ? 14 : 5; ctx.shadowOffsetY = lifted ? 9 : 3;
+  ctx.fillStyle = color; ctx.fill(); ctx.restore();
+  ctx.lineWidth = 1.5; ctx.strokeStyle = mix(color.startsWith('#') ? color : '#4a3424', '#2a1a10', 0.35); ctx.stroke();
+  // a pale torn edge on the upper side, like cut paper
+  ctx.save(); pathPoly(pts); ctx.clip(); ctx.translate(1.5, 1.5); pathPoly(pts); ctx.strokeStyle = 'rgba(255,250,235,0.35)'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+  if (selected) { ctx.save(); pathPoly(pts); ctx.setLineDash([5, 4]); ctx.lineDashOffset = -state.t * 20; ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff3bf'; ctx.stroke(); ctx.restore(); }
+}
+// Where a piece is drawn this frame: its grid place, eased from where it was dropped, turned or flipped in.
+function piecePoints(p) {
+  const O = TG.ORIENT[p.t][p.o], U = state.U;
+  let bx = state.ox + p.x * U, by = state.oy + p.y * U;
+  const d = state.drag && state.drag.id === p.id && state.drag.moved ? state.drag : null;
+  if (d) { bx = d.px; by = d.py; }
+  let pts = O.pts.map(([x, y]) => [bx + x * U, by + y * U]);
+  const a = p.anim;
+  if (a && !d) {
+    const e = Math.min(1, a.t), k = 1 - e * (2 - e);
+    const cx = bx + O.cx * U, cy = by + O.cy * U;
+    if (a.kind === 'drop') { const dx = (a.px - bx) * k, dy = (a.py - by) * k; pts = pts.map(([x, y]) => [x + dx, y + dy]); }
+    if (a.kind === 'move') { const dx = (a.fx - p.x) * U * k, dy = (a.fy - p.y) * U * k; pts = pts.map(([x, y]) => [x + dx, y + dy]); }
+    if (a.kind === 'turn') { const r = -Math.PI / 2 * k, c = Math.cos(r), s = Math.sin(r); pts = pts.map(([x, y]) => [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c]); }
+    if (a.kind === 'flip') { const sx = 1 - 2 * k; pts = pts.map(([x, y]) => [cx + (x - cx) * sx, y]); }
+  }
+  return pts;
+}
+// The shadow comes alive: whole-figure sway, bob, rock, beat; parts wiggle, float or pulse.
+function animated(p, pts) {
+  const A = LV().anim || {}, sp = tune.anim_speed, a = Math.max(0, state.winT - tune.fade_time) * sp, ramp = Math.min(1, a / 0.6);
+  if (a <= 0) return pts;
+  const U = state.U, O = TG.ORIENT[p.t][p.o], pc = [p.x + O.cx, p.y + O.cy];
+  const rot = (pts, [px, py], deg) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), [X, Y] = gx2px([px, py]); return pts.map(([x, y]) => [X + (x - X) * c - (y - Y) * s, Y + (x - X) * s + (y - Y) * c]); };
+  const scale = (pts, [px, py], k) => { const [X, Y] = gx2px([px, py]); return pts.map(([x, y]) => [X + (x - X) * k, Y + (y - Y) * k]); };
+  for (const part of A.parts || []) {
+    const [x0, y0, x1, y1] = part.box;
+    if (pc[0] < x0 || pc[0] > x1 || pc[1] < y0 || pc[1] > y1) continue;
+    if (part.kind === 'wiggle') pts = rot(pts, part.pivot, part.amp * ramp * Math.sin(a * 5));
+    if (part.kind === 'float') { const dy = -part.amp * U * ramp * (0.5 - 0.5 * Math.cos(a * 2.4)); pts = pts.map(([x, y]) => [x, y + dy]); }
+    if (part.kind === 'beat') pts = scale(pts, pc, 1 + part.amp * ramp * (0.5 + 0.5 * Math.sin(a * 6)));
+  }
+  const all = LV().polys.flat(), cx = all.reduce((s, q) => s + q[0], 0) / all.length, cy = all.reduce((s, q) => s + q[1], 0) / all.length, yb = Math.max(...all.map(q => q[1]));
+  if (A.sway) pts = rot(pts, [cx, yb], A.sway * ramp * Math.sin(a * 2.2));
+  if (A.rock) pts = rot(pts, [A.rock[0], A.rock[1]], A.rock[2] * ramp * Math.sin(a * 2.6));
+  if (A.beat) pts = scale(pts, [cx, cy], 1 + A.beat * ramp * Math.max(0, Math.sin(a * 7)) ** 3);
+  if (A.bob) { const dy = -A.bob * U * ramp * Math.sin(a * 2.4); pts = pts.map(([x, y]) => [x, y + dy]); }
+  if (A.shake) { const dx = A.shake * U * ramp * Math.sin(a * 41); pts = pts.map(([x, y]) => [x + dx, y]); }
+  return pts;
+}
+function star(x, y, r, on) {
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.5 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = on ? '#fcc419' : 'rgba(176,138,96,0.25)'; ctx.fill(); ctx.strokeStyle = on ? '#e67700' : 'rgba(139,106,69,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function button(b, fill = PAPER, enabled = true) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.55;
+  paperCard(b.x, b.y, b.w, b.h, 12, fill, enabled ? 3 : 1);
+  ctx.restore();
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 11 ? 17 : b.label.length > 9 ? 18 : 20, enabled ? INK : '#7d6347', 'center', 700);
+}
+function bookIcon(x, y) { // a little open book on the button
+  ctx.save(); ctx.translate(x, y); ctx.fillStyle = '#a8432f';
+  ctx.beginPath(); ctx.moveTo(0, 2); ctx.quadraticCurveTo(-8, -2, -16, 0); ctx.lineTo(-16, 16); ctx.quadraticCurveTo(-8, 14, 0, 18); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, 2); ctx.quadraticCurveTo(8, -2, 16, 0); ctx.lineTo(16, 16); ctx.quadraticCurveTo(8, 14, 0, 18); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#fbf3e4'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(0, 3); ctx.lineTo(0, 17); ctx.stroke(); ctx.restore();
+}
+function drawBookButton() {
+  const b = BTN.book; paperCard(b.x, b.y, b.w, b.h, 12, PAPER, 3); bookIcon(b.x + 34, b.y + 13); text(b.label, b.x + 92, b.y + b.h / 2 + 1, 20, INK, 'center', 700);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  drawTheatre();
+  const f = LV(), won = state.phase === 'won', fade = won ? Math.min(1, state.winT / tune.fade_time) : 0;
+  // the projected shadow; at the win it hands over to the pieces, which have turned to shadow
+  drawShadow(1 - fade);
+  if (!won) { drawHelp(); drawHints(); }
+  // the wooden table where the pieces wait
+  wood(TRAY.x, TRAY.y, TRAY.w, TRAY.h, 18);
+  for (const p of state.pieces) {
+    let pts = piecePoints(p);
+    const lifted = state.drag && state.drag.id === p.id && state.drag.moved;
+    if (won) {
+      pts = animated(p, pts);
+      const col = mix(p.color, SHADOW, fade);
+      if (fade < 1) paperPiece(pts, col, false, false);
+      else { ctx.save(); ctx.shadowColor = 'rgba(47,33,25,0.55)'; ctx.shadowBlur = CHEAP ? 0 : 7; pathPoly(pts); ctx.fillStyle = SHADOW; ctx.fill(); ctx.strokeStyle = SHADOW; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore(); }
+    } else paperPiece(pts, p.color, lifted, p.id === state.sel);
+  }
+  if (won && state.winT < 1.2) { // a warm glow passes over the sheet
+    const k = state.winT / 1.2; ctx.save(); ctx.globalAlpha = 0.35 * Math.sin(Math.PI * k);
+    const g = ctx.createLinearGradient(DRAPE.x + DRAPE.w * (k - 0.3), 0, DRAPE.x + DRAPE.w * (k + 0.1), 0);
+    g.addColorStop(0, 'rgba(255,240,200,0)'); g.addColorStop(0.5, 'rgba(255,240,200,1)'); g.addColorStop(1, 'rgba(255,240,200,0)');
+    ctx.fillStyle = g; ctx.fillRect(DRAPE.x, DRAPE.y, DRAPE.w, DRAPE.h); ctx.restore();
+  }
+  // header
+  text(TITLE, 24, 36, 30, INK, 'left', 700, SERIF);
+  drawBookButton();
+  text(`${state.level + 1} / ${LEVELS.length}`, 1090, 36, 18, MUTED, 'right', 700);
+  // the card: what this shadow is, and what to do
+  paperCard(INFO.x, INFO.y, INFO.w, INFO.h, 14, PAPER, 3);
+  text(THEMES[f.theme], INFO.x + 22, INFO.y + 24, 15, MUTED, 'left', 700);
+  text(f.name, INFO.x + 22, INFO.y + 54, 26, INK, 'left', 700, SERIF);
+  for (let s = 0; s < 3; s++) star(INFO.x + INFO.w - 84 + s * 30, INFO.y + 28, 11, s < starsOf(state.level));
+  const pct = Math.round(state.covered / 64 * 100);
+  text(won ? 'L\'ombre est remplie !' : 'Remplis l\'ombre avec les 7 pièces.', INFO.x + 22, INFO.y + 92, 19, INK, 'left', 600);
+  text(`ombre couverte : ${pct} %`, INFO.x + INFO.w - 22, INFO.y + 92, 16, state.flash > 0 ? '#2b8a3e' : MUTED, 'right', 700);
+  if (won) {
+    paperCard(TRAY.x + 10, TRAY.y + 104, TRAY.w - 20, 222, 16, '#fff9db', 6);
+    text('Bravo, la silhouette prend vie !', TRAY.x + 32, TRAY.y + 140, 24, INK, 'left', 700, SERIF);
+    for (let s = 0; s < 3; s++) star(TRAY.x + 46 + s * 40, TRAY.y + 188, 16, s < state.earned);
+    text(state.hints.length ? `${state.hints.length} indice${state.hints.length > 1 ? 's' : ''}` : 'sans indice', TRAY.x + 172, TRAY.y + 188, 18, MUTED, 'left', 600);
+    button(BTN.next, '#d3f9d8'); button(BTN.again);
+  }
+  const sel = pieceById(state.sel);
+  button(BTN.undo, PAPER, !won && state.history.length > 0); button(BTN.restart, PAPER, !won); button(BTN.hint, '#e7f5ff', !won); button(BTN.flip, PAPER, !won && sel && sel.t === 'P');
+  text('Glisse une pièce · touche-la pour la tourner · Retourner : le parallélogramme', 736, 640, 15, MUTED, 'left', 600);
+  text('Clavier : Tab choisir · flèches · R tourner · F retourner · Z retour · H indice', 736, 666, 15, MUTED, 'left', 600);
+  text(`Indices : 3 étoiles sans indice, 2 avec ${tune.stars2_hints}`, 736, 692, 15, MUTED, 'left', 600);
+}
+// A silhouette drawn small inside a box, in ink (or faint when not yet found).
+function miniShadow(f, x, y, w, h, alpha, refPieces) {
+  const all = f.polys.flat(), x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  const u = Math.min(w / (x1 - x0), h / (y1 - y0)), ox = x + (w - (x1 - x0) * u) / 2 - x0 * u, oy = y + (h - (y1 - y0) * u) / 2 - y0 * u;
+  ctx.save();
+  const ink = alpha >= 1 ? SHADOW : mix(SHADOW, '#f6ead2', 1 - alpha);
+  if (refPieces) {
+    const seen = {};
+    refPieces.forEach(r => { const k = seen[r.t] = (seen[r.t] || 0) + 1; pathPoly(TG.placedPoly(r.t, r.o, r.x, r.y).map(([a, b]) => [ox + a * u, oy + b * u])); ctx.fillStyle = PAPERS[r.t][k - 1]; ctx.fill(); ctx.strokeStyle = PAPER; ctx.lineWidth = 1.5; ctx.stroke(); });
+  } else for (const poly of f.polys) { pathPoly(poly.map(([a, b]) => [ox + a * u, oy + b * u])); ctx.fillStyle = ink; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.stroke(); }
+  ctx.restore();
+}
+function drawBook() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text(TITLE, W / 2, 50, 44, INK, 'center', 700, SERIF);
+  text('Remplis chaque ombre avec les 7 pièces : elle prend vie et se colle dans ton livre.', W / 2, 92, 19, MUTED, 'center', 600);
+  // the open book: a cloth cover, two cream pages, a soft fold in the middle
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 18; ctx.shadowOffsetY = 8;
+  rrect(62, 116, 1156, 570, 18); ctx.fillStyle = '#8a3b2b'; ctx.fill(); ctx.restore();
+  for (const [x, w] of [[78, 562], [640, 562]]) {
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    if (x < 600) { g.addColorStop(0, '#fbf1dc'); g.addColorStop(0.9, '#f4e3c0'); g.addColorStop(1, '#d9c09a'); }
+    else { g.addColorStop(0, '#d9c09a'); g.addColorStop(0.1, '#f4e3c0'); g.addColorStop(1, '#fbf1dc'); }
+    rrect(x, 128, w, 546, 10); ctx.fillStyle = g; ctx.fill();
+  }
+  const S = slots();
+  THEMES.forEach((name, t) => {
+    const s0 = S.find(s => LEVELS[s.lvl].theme === t), done = S.filter(s => LEVELS[s.lvl].theme === t && starsOf(s.lvl)).length;
+    text(name, s0.x + 2, s0.y - 30, 22, INK, 'left', 700, SERIF);
+    text(`${done} / 5`, s0.x + 512, s0.y - 30, 16, MUTED, 'right', 700);
+  });
+  S.forEach(s => {
+    const f = LEVELS[s.lvl], got = starsOf(s.lvl);
+    paperCard(s.x, s.y, s.w, s.h, 10, got ? '#fffaf0' : '#f6ead2', got ? 4 : 2);
+    miniShadow(f, s.x + 10, s.y + 12, s.w - 20, 96, got ? 1 : 0.16);
+    let size = 13, l1 = '', l2 = '';
+    for (; size >= 10; size--) { // two lines at most, the font shrinks until both fit the card
+      ctx.font = `700 ${size}px ${SERIF}`; l1 = ''; l2 = '';
+      for (const w of f.name.split(' ')) { if (!l2 && ctx.measureText((l1 + ' ' + w).trim()).width < s.w - 10) l1 = (l1 + ' ' + w).trim(); else l2 = (l2 + ' ' + w).trim(); }
+      if (ctx.measureText(l2).width < s.w - 8) break;
+    }
+    text(l1, s.x + s.w / 2, s.y + 124, size, got ? INK : MUTED, 'center', 700, SERIF); if (l2) text(l2, s.x + s.w / 2, s.y + 140, size, got ? INK : MUTED, 'center', 700, SERIF);
+    for (let k = 0; k < 3; k++) star(s.x + 24 + k * 24, s.y + 162, 8, k < got);
+  });
+  text('Choisis une silhouette · Entrée : la prochaine à trouver', W / 2, 703, 15, MUTED, 'center', 600);
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures des Ombres Chinoises : les 20 silhouettes et une solution de chacune', W / 2, 26, 22, INK, 'center', 700, SERIF);
+  LEVELS.forEach((f, i) => {
+    const x = 12 + (i % 5) * 254, y = 52 + Math.floor(i / 5) * 167;
+    paperCard(x, y, 244, 157, 10, '#fffaf0', 2);
+    miniShadow(f, x + 10, y + 10, 104, 118, 1);
+    miniShadow(f, x + 128, y + 10, 104, 118, 1, REFS[i]);
+    text(`${i + 1}. ${f.name}`, x + 122, y + 142, 14, INK, 'center', 700, SERIF);
+  });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 16, 15, MUTED, 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+loadLevel(Math.max(0, Math.min(LEVELS.length - 1, Number(params.get('level') || 1) - 1)));
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: the seven tangram papers in their square, on a lit sheet -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#f4e3c0" stroke="#9a6a3c" stroke-width="4"/>
+  <g stroke="#fbf3e4" stroke-width="1.5" stroke-linejoin="round">
+    <polygon points="12,12 52,12 32,32" fill="#c4553a"/>
+    <polygon points="12,12 12,52 32,32" fill="#d39a3a"/>
+    <polygon points="52,32 52,52 32,52" fill="#7d9a6e"/>
+    <polygon points="52,12 52,32 42,22" fill="#5a7591"/>
+    <polygon points="42,22 52,32 42,42 32,32" fill="#d9b43c"/>
+    <polygon points="32,32 42,42 22,42" fill="#d58f98"/>
+    <polygon points="22,42 42,42 32,52 12,52" fill="#7b4f78"/>
+  </g>
+</svg>

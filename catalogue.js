@@ -119,4 +119,16 @@ window.CATALOGUE = [
     etoilesCle: 'taquin-peint-stars',
     etoilesMot: ['tableau réussi', 'tableaux réussis'],
   },
+  {
+    titre: 'Les Ombres Chinoises',
+    dossier: 'ombres-chinoises',
+    image: 'img/ombres-chinoises.png',
+    pitch: 'Remplis une ombre projetée avec les 7 pièces du tangram : une fois pleine, elle prend vie et rejoint ton livre. 20 silhouettes.',
+    controles: 'Souris, doigt ou clavier · tous âges',
+    tags: ['Casse-tête', 'Tangram', 'Tous âges'],
+    ajoute: '2026-12-02',
+    rubrique: 'Casse-têtes',
+    etoilesCle: 'ombres-chinoises-stars',
+    etoilesMot: ['silhouette trouvée', 'silhouettes trouvées'],
+  },
 ];
