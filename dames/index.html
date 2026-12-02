@@ -559,41 +559,47 @@ const CONTINENTS = [
   [[.8, .66], [.9, .64], [.93, .74], [.85, .8], [.79, .74]],
   [[.612, .63], [.632, .615], [.638, .7], [.62, .72]],
 ];
+// The series' shared map: every game of the series has the same pins, each lit once its game has been played.
+function mapPlayed(key, field) { try { return !!JSON.parse(localStorage.getItem(key) || '{}')[field]; } catch (e) { return false; } }
 const PINS = [
-  { name: 'France', game: 'Pipopipette', at: [.475, .22], left: true, lit: () => played('pipopipette-stars', 'france') },
-  { name: 'Paris', game: 'Dames', at: [.49, .175], lit: () => saved.played, me: true },
-  { name: 'Empire romain', game: 'Moulin', at: [.515, .27], lit: () => played('moulin-stars', 'played') },
-  { name: 'Afrique de l\'Ouest', game: 'Awalé', at: [.455, .46], left: true, lit: () => played('awale-stars', 'played') },
-  { at: [.632, .665] },
-];
-function compass(x, y, r, lit) {
+  { name: 'France', game: 'Pipopipette', at: [.475, .22], left: true, lit: () => mapPlayed('pipopipette-stars', 'france'), id: 'pipopipette' },
+  { name: 'Paris', game: 'Dames', at: [.49, .175], lit: () => mapPlayed('dames-stars', 'played'), id: 'dames' },
+  { name: 'Empire romain', game: 'Moulin', at: [.515, .27], lit: () => mapPlayed('moulin-stars', 'played'), id: 'moulin' },
+  { name: 'Afrique de l\'Ouest', game: 'Awalé', at: [.455, .46], left: true, lit: () => mapPlayed('awale-stars', 'played'), id: 'awale' },
+  { name: 'Madagascar', game: 'Fanorona', at: [.632, .665], lit: () => mapPlayed('fanorona-stars', 'played'), id: 'fanorona' },
+].map(p => Object.assign(p, { me: p.id === 'dames' }));
+const allSix = () => PINS.every(p => p.lit()) && mapPlayed('morpion-geant-stars', 'played');
+function compass(x, y, r, lit) { // the « everywhere » rose of the winds, out in the ocean: the Morpion géant's mark
   if (lit) { const g = ctx.createRadialGradient(x, y, 2, x, y, r * 2.2); g.addColorStop(0, 'rgba(255,200,80,0.75)'); g.addColorStop(1, 'rgba(255,200,80,0)'); ctx.fillStyle = g; ctx.fillRect(x - r * 2.2, y - r * 2.2, r * 4.4, r * 4.4); }
   ctx.save(); ctx.translate(x, y);
-  for (let i = 0; i < 8; i++) { ctx.rotate(Math.PI / 4); const long = i % 2 === 0, l = long ? r : r * 0.6; ctx.beginPath(); ctx.moveTo(0, -l); ctx.lineTo(r * 0.18, 0); ctx.lineTo(-r * 0.18, 0); ctx.closePath(); ctx.fillStyle = lit ? (long ? GOLD : '#d98a2a') : (long ? '#c9b48e' : '#b09a74'); ctx.fill(); ctx.strokeStyle = 'rgba(80,55,30,0.6)'; ctx.lineWidth = 1; ctx.stroke(); }
+  for (let i = 0; i < 8; i++) { ctx.rotate(Math.PI / 4); const long = i % 2 === 0, l = long ? r : r * 0.6; ctx.beginPath(); ctx.moveTo(0, -l); ctx.lineTo(r * 0.18, 0); ctx.lineTo(-r * 0.18, 0); ctx.closePath(); ctx.fillStyle = lit ? (long ? '#f2b33c' : '#d98a2a') : (long ? '#c9b48e' : '#b09a74'); ctx.fill(); ctx.strokeStyle = 'rgba(80,55,30,0.6)'; ctx.lineWidth = 1; ctx.stroke(); }
   ctx.beginPath(); ctx.arc(0, 0, r * 0.15, 0, Math.PI * 2); ctx.fillStyle = '#6b4a2e'; ctx.fill();
   ctx.restore();
 }
-function worldMap(x, y, w, h) {
-  paperCard(x, y, w, h, 10, '#f3e6c8', 3);
+function worldMap(x, y, w, h, forceAll = false) {
+  const full = forceAll || allSix();
+  paperCard(x, y, w, h, 10, full ? '#fbe7a8' : '#f3e6c8', 3);
   ctx.save(); rrect(x, y, w, h, 10); ctx.clip();
-  ctx.fillStyle = '#cfdde0'; ctx.fillRect(x + 10, y + 10, w - 20, h - 20);
+  ctx.fillStyle = full ? '#d6e6df' : '#cfdde0'; ctx.fillRect(x + 10, y + 10, w - 20, h - 20);
   ctx.strokeStyle = 'rgba(80,110,130,0.2)'; ctx.lineWidth = 1; for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo(x, y + i * h / 6); ctx.lineTo(x + w, y + i * h / 6); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x + i * w / 6, y); ctx.lineTo(x + i * w / 6, y + h); ctx.stroke(); }
   for (const poly of CONTINENTS) {
-    ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.25)'; ctx.shadowBlur = CHEAP ? 0 : 4; ctx.shadowOffsetY = 2;
+    ctx.save(); ctx.shadowColor = full ? 'rgba(255,190,60,0.8)' : 'rgba(60,40,25,0.25)'; ctx.shadowBlur = CHEAP ? 0 : full ? 10 : 4; ctx.shadowOffsetY = full ? 0 : 2;
     ctx.beginPath(); poly.forEach(([px, py], i) => { const X = x + 10 + px * (w - 20), Y = y + 10 + py * (h - 20); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.closePath();
-    ctx.fillStyle = '#e8d6ae'; ctx.fill(); ctx.restore(); ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = full ? '#f2d58c' : '#e8d6ae'; ctx.fill(); ctx.restore(); ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
   }
   ctx.restore();
+  if (full) { rrect(x + 3, y + 3, w - 6, h - 6, 9); ctx.strokeStyle = '#f2b33c'; ctx.lineWidth = 4; ctx.stroke(); }
   for (const p of PINS) {
-    const X = x + 10 + p.at[0] * (w - 20), Y = y + 10 + p.at[1] * (h - 20), on = p.lit && p.lit();
+    const X = x + 10 + p.at[0] * (w - 20), Y = y + 10 + p.at[1] * (h - 20), on = forceAll || p.lit();
     if (on) { const g = ctx.createRadialGradient(X, Y, 2, X, Y, 26); g.addColorStop(0, 'rgba(255,200,80,0.8)'); g.addColorStop(1, 'rgba(255,200,80,0)'); ctx.fillStyle = g; ctx.fillRect(X - 26, Y - 26, 52, 52); }
     ctx.strokeStyle = '#6b4a2e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - 16); ctx.stroke();
-    ctx.beginPath(); ctx.arc(X, Y - 20, p.name ? 7 : 5, 0, Math.PI * 2); ctx.fillStyle = on ? GOLD : p.me ? '#c4553a' : p.name ? '#d08a6a' : '#bfae8e'; ctx.fill(); ctx.strokeStyle = 'rgba(60,30,10,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
-    if (p.name) text(on ? `${p.name} · ${p.game}` : p.name, p.left ? X - 12 : X + 12, p.left ? Y - 22 : Y - 22, 13, INK, p.left ? 'right' : 'left', 700, SERIF);
+    ctx.beginPath(); ctx.arc(X, Y - 20, 7, 0, Math.PI * 2); ctx.fillStyle = on ? '#f2b33c' : p.me ? '#c4553a' : '#d08a6a'; ctx.fill(); ctx.strokeStyle = 'rgba(60,30,10,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+    text(on ? `${p.name} · ${p.game}` : p.name, p.left ? X - 12 : X + 12, Y - 22, 13, INK, p.left ? 'right' : 'left', 700, SERIF);
   }
-  const cx = x + 10 + 0.38 * (w - 20), cy = y + 10 + 0.66 * (h - 20), mg = played('morpion-geant-stars', 'played');
+  const cx = x + 10 + 0.38 * (w - 20), cy = y + 10 + 0.66 * (h - 20), mg = forceAll || mapPlayed('morpion-geant-stars', 'played');
   compass(cx, cy, 24, mg);
   text('Partout dans', cx + 30, cy - 8, 13, INK, 'left', 700, SERIF); text(mg ? 'le monde · Morpion' : 'le monde', cx + 30, cy + 8, 13, INK, 'left', 700, SERIF);
+  if (full) { rrect(x + w / 2 - 170, y + h - 44, 340, 30, 8); ctx.fillStyle = 'rgba(251,243,228,0.95)'; ctx.fill(); text('Les six Jeux du Monde sont joués !', x + w / 2, y + h - 29, 15, INK, 'center', 700, SERIF); }
 }
 function drawMenu() {
   ctx.setTransform(...baseTransform);
