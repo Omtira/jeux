@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: the three nested squares of the mill board, with a mill of light stones -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#6b4428" stroke="#3e2615" stroke-width="3"/>
+  <g fill="none" stroke="#2e1b0e" stroke-width="3">
+    <rect x="10" y="10" width="44" height="44"/><rect x="19" y="19" width="26" height="26"/><rect x="27" y="27" width="10" height="10"/>
+    <path d="M32 10 V27 M32 37 V54 M10 32 H27 M37 32 H54"/>
+  </g>
+  <path d="M10 10 H54" stroke="#ffd27a" stroke-width="4" opacity="0.8"/>
+  <g fill="#efe6d2" stroke="#8c7d60" stroke-width="1.2"><circle cx="10" cy="10" r="5"/><circle cx="32" cy="10" r="5"/><circle cx="54" cy="10" r="5"/></g>
+  <circle cx="45" cy="45" r="5" fill="#4b525d" stroke="#15181c" stroke-width="1.2"/>
+</svg>

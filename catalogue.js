@@ -191,4 +191,16 @@ window.CATALOGUE = [
     etoilesCle: 'morpion-geant-stars',
     etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
   },
+  {
+    titre: 'Le Moulin',
+    dossier: 'moulin',
+    image: 'img/moulin.png',
+    pitch: 'L\'un des plus vieux jeux du monde : pose tes 9 pierres, fais-les glisser, aligne-en trois pour former un moulin et prendre une pierre à l\'autre. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · dès 7 ans',
+    tags: ['Jeu de plateau', 'Empire romain', 'À deux'],
+    ajoute: '2026-12-02',
+    rubrique: 'Jeux du Monde',
+    etoilesCle: 'moulin-stars',
+    etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
+  },
 ];
