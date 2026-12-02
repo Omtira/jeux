@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: an engraved eight of hearts over a bordeaux back, on green felt -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#235c41"/>
+  <rect x="9" y="12" width="28" height="40" rx="3" fill="#6e1f2b" stroke="#f2e8d4" stroke-width="2" transform="rotate(-12 23 32)"/>
+  <rect x="25" y="10" width="30" height="42" rx="3" fill="#fbf6ea" stroke="#5a4630" stroke-width="1.2" transform="rotate(8 40 31)"/>
+  <text x="29" y="22" font-family="Georgia, serif" font-weight="700" font-size="10" fill="#a8322a" transform="rotate(8 40 31)">8</text>
+  <path d="M41 41 C33 35 35 28 41 31 C47 28 49 35 41 41 Z" fill="#a8322a" transform="rotate(8 40 31)"/>
+</svg>

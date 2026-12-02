@@ -287,4 +287,16 @@ window.CATALOGUE = [
     etoilesCle: 'la-pyramide-stars',
     etoilesMot: ['donne gagnée', 'donnes gagnées'],
   },
+  {
+    titre: 'Le Huit américain',
+    dossier: 'le-huit-americain',
+    image: 'img/le-huit-americain.png',
+    pitch: 'Vide ta main avant les autres : même couleur, même valeur, et le 8 qui va sur tout et change la couleur. Contre 1 à 3 ordinateurs, Débutant, Malin ou Expert.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Jeu de cartes', 'Contre l\'ordinateur', '2 à 4 joueurs'],
+    ajoute: '2026-12-02',
+    rubrique: 'Salon de cartes',
+    etoilesCle: 'le-huit-americain-stars',
+    etoilesMot: ['manche gagnée', 'manches gagnées'],
+  },
 ];
