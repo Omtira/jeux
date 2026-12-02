@@ -1,6 +1,6 @@
 # Jeux
 
-25 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur et 5 jeux de cartes.
+26 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur et 6 jeux de cartes.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -63,6 +63,7 @@ Des jeux de cartes pour adultes, sur un feutre vert avec des cartes gravées à 
 | <img src="img/l-araignee.png" width="160" alt=""> | [L'Araignée](https://omtira.github.io/jeux/l-araignee/) | Deux paquets, dix colonnes : range les cartes en suites du Roi à l'As, et chaque suite complète s'envole. À 1, 2 ou 4 enseignes, des donnes toutes prouvées gagnables, une donne du jour par niveau et un indice. | Souris, doigt ou clavier · adultes |
 | <img src="img/la-pyramide.png" width="160" alt=""> | [La Pyramide](https://omtira.github.io/jeux/la-pyramide/) | Démonte une pyramide de cartes gravées deux par deux : chaque paire qui fait 13 s'en va, le Roi part seul, et la pioche ne se retourne que trois fois. 284 donnes toutes prouvées gagnables. | Souris, doigt ou clavier · adultes |
 | <img src="img/le-huit-americain.png" width="160" alt=""> | [Le Huit américain](https://omtira.github.io/jeux/le-huit-americain/) | Vide ta main avant les autres : même couleur, même valeur, et le 8 qui va sur tout et change la couleur. Contre 1 à 3 ordinateurs, Débutant, Malin ou Expert. | Souris, doigt ou clavier · adultes |
+| <img src="img/le-rami.png" width="160" alt=""> | [Le Rami](https://omtira.github.io/jeux/le-rami/) | Range tes 13 cartes en suites et en brelans, ouvre à 51 points, complète les combinaisons du feutre et reprends les jokers. Contre Léon, Débutant, Malin ou Expert. | Souris, doigt ou clavier · adultes |
 
 ## Bon à savoir
 

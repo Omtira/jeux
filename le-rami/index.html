@@ -1,0 +1,771 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les adultes prennent-ils plaisir à une manche de rami où l'on construit sa main en surveillant ce que l'autre ramasse ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Rami</title>
+<meta name="description" content="Range tes 13 cartes en suites et en brelans, ouvre à 51 points, complète les combinaisons du feutre et reprends les jokers. Contre Léon, Débutant, Malin ou Expert.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Le Rami">
+<meta property="og:description" content="Range tes 13 cartes en suites et en brelans, ouvre à 51 points, complète les combinaisons du feutre et reprends les jokers. Contre Léon, Débutant, Malin ou Expert.">
+<meta property="og:url" content="https://omtira.github.io/jeux/le-rami/">
+<meta property="og:image" content="https://omtira.github.io/jeux/le-rami/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Le Rami">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/le-rami/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #1f4a35; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #3a2a1c;
+    background: #f6efdf; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #8a6a48;
+  }
+  #back:hover { background: #fffaf0; }
+  #back:focus-visible { outline: 3px solid #e8b04a; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="rules.js"></script>
+<script>
+'use strict';
+// Le Rami: rami 51 against one computer at three levels, on green felt with engraved cards.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Le Rami';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed; // the game has no gameplay randomness: each deal is a numbered, proven shuffle (rules.js)
+function rng() { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+let fxSeed = 73;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const R = window.RAMI;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0], ratio = 1;
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0]; ratio = r; faces.clear(); trail = null;
+}
+const INK = '#2a2320', BRICK = '#a8322a', IVORY = '#f6efdf', PAPER = '#f6efdf', MUTED = '#6e5a45', GOLD = '#e8b04a', FELT = '#235c41';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r, c = ctx) {
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 10; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.stroke();
+}
+function wrapText(s, x, y, maxW, size, color = INK, weight = 700, font = FONT) { // left-aligned lines; returns the next line's y
+  ctx.font = `${weight} ${size}px ${font}`; let line = '', yy = y;
+  for (const w of s.split(' ')) { if (line && ctx.measureText(line + ' ' + w).width > maxW) { text(line, x, yy, size, color, 'left', weight, font); line = w; yy += size + 7; } else line = (line + ' ' + w).trim(); }
+  text(line, x, yy, size, color, 'left', weight, font); return yy + size + 10;
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('pointerup', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: cards on felt ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function swish(freq, vol, len = 0.08) { // filtered noise: a card sliding on felt
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  slide() { swish(2400, 0.35, 0.09); },
+  place() { swish(1200, 0.4, 0.04); },
+  flip() { swish(3200, 0.3, 0.05); tone(900, 0.03, 'triangle', 0.03); },
+  draw() { swish(2800, 0.3, 0.07); },
+  home(k, delay = 0) { tone(523 * Math.pow(1.0595, k % 13), 0.12, 'sine', 0.06, delay); if (!delay) swish(1500, 0.25, 0.04); }, // a card on its foundation, a note higher by rank
+  pick() { tone(880, 0.05, 'triangle', 0.05); },
+  lay() { swish(1400, 0.4, 0.06); [523, 659].forEach((f, i) => tone(f, 0.2, 'sine', 0.05, 0.05 + i * 0.06)); }, // a meld on the felt
+  add() { swish(1600, 0.35, 0.04); tone(784, 0.12, 'sine', 0.05, 0.04); },
+  open() { swish(1200, 0.45, 0.1); [392, 494, 587, 784].forEach((f, i) => tone(f, 0.4, 'sine', 0.07, 0.06 + i * 0.07)); }, // the opening at 51
+  swap() { swish(2600, 0.3, 0.05); [988, 740].forEach((f, i) => tone(f, 0.15, 'triangle', 0.05, i * 0.07)); }, // a joker won back
+  lose() { [523, 466, 392].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, i * 0.16)); },
+  hint() { [659, 880].forEach((f, i) => tone(f, 0.2, 'sine', 0.05, i * 0.08)); },
+  no() { tone(196, 0.14, 'sine', 0.08); },
+  undo() { swish(1800, 0.3, 0.06); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.09, i * 0.12)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+
+// ---- Saved progress ------------------------------------------------------------------------------------
+let saved = { w0: [], w1: [], w2: [], level: 0, next: 1, played: 0, seen: false, sort: 0 };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('le-rami-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('le-rami-stars', JSON.stringify(saved)); } catch (e) {} }
+const winsAt = l => saved['w' + l];
+const NAMES = ['Toi', 'Léon'];
+const SUIT_NAME = ['pique', 'cœur', 'carreau', 'trèfle'];
+const RANK_NAME = ['As', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Valet', 'Dame', 'Roi'];
+function cardName(id) { // « le 7 de cœur », « l'As de pique », « la Dame de trèfle », « le joker »
+  if (R.isJ(id)) return 'le joker';
+  const r = R.rank(id), n = RANK_NAME[r - 1];
+  return `${r === 1 ? 'l\'' : r === 12 ? 'la ' : 'le '}${n} de ${SUIT_NAME[R.suit(id)]}`;
+}
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const L = () => { const cw = tune.card_w, ch = Math.round(cw * 1.4); return { cw, ch }; };
+const STOCK = { x: 42, y: 196 }, DISCARD = { x: 42, y: 350 };
+const SEAT = [450, 62]; // Léon's hand, of which only the backs show
+const ZONES = { 1: { x: 160, y: 160, w: 730, h: 160, label: 'Les combinaisons de Léon' }, 0: { x: 160, y: 332, w: 730, h: 160, label: 'Tes combinaisons' } };
+const HAND_Y = 568;
+function sortHand(ids) { // the hand as shown: by suit then rank, or by rank then suit; jokers last
+  const k = c => (R.isJ(c) ? 1000 + c : saved.sort === 0 ? R.suit(c) * 20 + R.rank(c) : R.rank(c) * 5 + R.suit(c));
+  return ids.slice().sort((a, b) => k(a) - k(b) || a - b);
+}
+function handXY(i, n) { const l = L(), gap = Math.min(tune.hand_gap, (840 - l.cw) / Math.max(1, n - 1)), w = (n - 1) * gap + l.cw; return [460 - w / 2 + i * gap, HAND_Y]; }
+// The melds' places on the felt, each player's in their own zone: {mi: {x, y, s, step, w, h}}.
+function meldLayout(g) {
+  const out = {}, l = L();
+  for (const o of [1, 0]) {
+    const z = ZONES[o], ms = g.melds.map((m, mi) => [m, mi]).filter(([m]) => m.o === o);
+    for (const [sc, rows] of [[tune.meld_scale, 2], [tune.meld_scale * 0.8, 3]]) {
+      const cw = l.cw * sc, ch = l.ch * sc, step = cw * 0.36, rh = (z.h - 26) / rows, tmp = {};
+      let x = z.x, row = 0, fits = true;
+      for (const [m, mi] of ms) {
+        const w = cw + (m.cards.length - 1) * step;
+        if (x + w > z.x + z.w && x > z.x) { row++; x = z.x; }
+        if (row >= rows) { fits = false; row = rows - 1; }
+        tmp[mi] = { x, y: z.y + 24 + row * rh, s: sc, step, w, h: ch }; x += w + 14;
+      }
+      Object.assign(out, tmp); if (fits) break;
+    }
+  }
+  return out;
+}
+function targets(g) { // where every card should sit now: {id: [x, y, up, scale, angle]}
+  const out = {}, l = L();
+  g.stock.forEach((c, j) => { const k = g.stock.length - 1 - j; out[c] = [STOCK.x - Math.min(k, 8) * 0.5, STOCK.y - Math.min(k, 8) * 0.5, false, 1, 0]; });
+  g.discard.forEach((c, j) => { const a = ((c * 37) % 21 - 10) / 120; out[c] = [DISCARD.x + ((c * 13) % 9) - 4, DISCARD.y + ((c * 7) % 7) - 3, true, 1, j < g.discard.length - 1 ? a : a * 0.5]; });
+  state.order.forEach((c, i) => { const [x, y] = handXY(i, state.order.length); out[c] = [x, y - (state.sel.has(c) ? tune.lift : 0), true, 1, 0]; });
+  const h = g.hands[1], gap = Math.min(15, 300 / Math.max(1, h.length)), sc = state.phase === 'over' ? 0.62 : 0.55, w = (h.length - 1) * gap + l.cw * sc;
+  h.forEach((c, i) => { out[c] = [SEAT[0] - w / 2 + i * gap, SEAT[1] - (state.phase === 'over' ? 8 : 0), state.phase === 'over', sc, 0]; });
+  const lay = state.layout;
+  g.melds.forEach((m, mi) => { const b = lay[mi]; if (b) m.cards.forEach((c, i) => { out[c] = [b.x + i * b.step, b.y, true, b.s, 0]; }); });
+  return out;
+}
+const PANEL = { x: 930, w: 330 };
+const BTN = {
+  lay: { x: 930, y: 300, w: 160, h: 54, label: 'Poser' }, discard: { x: 1100, y: 300, w: 160, h: 54, label: 'Jeter' },
+  sort: { x: 930, y: 364, w: 160, h: 46, label: 'Trier' }, hint: { x: 1100, y: 364, w: 160, h: 46, label: 'Combinaisons' },
+  again: { x: 930, y: 420, w: 160, h: 46, label: 'Nouvelle manche' }, rules: { x: 1100, y: 420, w: 160, h: 46, label: 'Les règles' },
+  menu: { x: 930, y: 476, w: 330, h: 46, label: 'Menu' },
+  close: { x: 540, y: 612, w: 200, h: 54, label: 'J\'ai compris' },
+  endAgain: { x: 268, y: 446, w: 200, h: 54, label: 'Nouvelle manche' }, endMenu: { x: 488, y: 446, w: 160, h: 54, label: 'Menu' },
+};
+const MENU = {
+  lv: [0, 1, 2].map(i => ({ i, x: 724 + i * 175, y: 236, w: 162, h: 52, label: R.LEVELS[i] })),
+  play: { x: 724, y: 324, w: 512, h: 64, label: 'Jouer' },
+  rules: { x: 724, y: 402, w: 512, h: 50, label: 'Les règles' },
+};
+const HINT_COLORS = ['#e8b04a', '#7fc8ff', '#ff9f8a', '#b9e86f', '#d9a6ff'];
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+const disp = {}; const flips = {};
+let trail = null; // unused here; the shared screen code clears it on resize
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, g: null, round: 0, level: 0, phase: 'play', aiT: 0, ai: false, note: '', noteT: 0, endT: 0, showRules: false, cur: 0, keyed: false, sel: new Set(), order: [], layout: {}, hint: null, hintT: 0, flash: null };
+}
+function startRound() {
+  const rs = Number(params.get('round')) || saved.next;
+  state.round = rs; state.level = saved.level;
+  state.g = R.newRound(rs, (rs + 1) % 2); // the round's number says who starts: you on the odd ones
+  if (!params.get('round')) { saved.next++; save(); }
+  Object.assign(state, { phase: 'play', aiT: 0, note: '', endT: 0, cur: 0, hint: null, flash: null });
+  state.sel = new Set(); state.order = sortHand(state.g.hands[0]); state.layout = meldLayout(state.g);
+  for (const k in disp) delete disp[k];
+  for (let c = 0; c < 108; c++) disp[c] = { x: STOCK.x, y: STOCK.y, a: 0, s: 1 };
+  sfx.draw();
+  events.push({ type: 'round', seed: rs, level: R.LEVELS[saved.level], starter: state.g.turn });
+}
+function say(s) { state.note = s; state.noteT = 0; }
+function refresh() { const g = state.g; state.order = sortHand(g.hands[0]); for (const c of [...state.sel]) if (!g.hands[0].includes(c)) state.sel.delete(c); state.layout = meldLayout(g); }
+// One action, the person's or the computer's: the rules check it, then the table follows.
+function doAct(a) {
+  const g = state.g, p = g.turn, wasOpen = g.opened[p];
+  let why = '';
+  try { const c = R.act(g, a); a.got = c; } catch (e) { why = String(e.message).replace(/^\w+: /, ''); }
+  if (why) { if (p === 0) { sfx.no(); say(why); } return false; }
+  const name = NAMES[p];
+  if (a.type === 'stock') { sfx.draw(); if (p === 1) say(`${name} pioche.`); }
+  else if (a.type === 'take') { sfx.draw(); say(p === 1 ? `${name} prend ${cardName(a.got)} à la défausse.` : `Tu prends ${cardName(a.got)}.`); }
+  else if (a.type === 'lay') {
+    const v = a.groups.reduce((s, gr) => s + R.makeMeld(gr).value, 0);
+    if (!wasOpen) { sfx.open(); say(p === 1 ? `${name} ouvre avec ${v} points !` : `Tu ouvres avec ${v} points !`); state.flash = { o: p, t: 0, v }; }
+    else { sfx.lay(); say(p === 1 ? `${name} pose ${a.groups.length > 1 ? a.groups.length + ' combinaisons' : 'une combinaison'}.` : ''); }
+  }
+  else if (a.type === 'add') { sfx.add(); say(p === 1 ? `${name} complète une combinaison avec ${cardName(a.ids[0])}.` : ''); }
+  else if (a.type === 'swap') { sfx.swap(); say(p === 1 ? `${name} reprend un joker avec ${cardName(a.c)}.` : 'Tu reprends le joker : pose-le ce tour-ci.'); }
+  else if (a.type === 'discard') { sfx.place(); say(p === 1 ? `${name} jette ${cardName(a.c)}.` : ''); }
+  events.push({ type: a.type, who: p, card: a.c ?? a.got, groups: a.groups, mi: a.mi, ids: a.ids });
+  if (p === 0 && a.type !== 'stock' && a.type !== 'take') { state.sel.clear(); state.hint = null; }
+  refresh();
+  if (g.winner !== -1) {
+    state.phase = 'over'; state.endT = 0; saved.played++;
+    if (g.winner === 0) { winsAt(state.level).push(state.round); sfx.win(); } else sfx.lose();
+    save(); state.score = saved.w0.length + saved.w1.length + saved.w2.length;
+    events.push({ type: 'end', winner: g.winner, reason: g.reason });
+  }
+  return true;
+}
+const myTurn = () => state.phase === 'play' && state.g.turn === 0 && !state.showRules;
+function humanStock() { if (!myTurn()) return; if (state.g.phase !== 'draw') { sfx.no(); say('Tu as déjà pris ta carte : pose, puis jette.'); return; } doAct({ type: 'stock' }); }
+function humanTake() { if (!myTurn()) return; doAct({ type: 'take' }); }
+function humanToggle(c) { if (state.phase !== 'play') return; if (state.sel.has(c)) state.sel.delete(c); else state.sel.add(c); sfx.pick(); state.cur = Math.max(0, state.order.indexOf(c)); }
+// Poser: the cards held up make one or more melds (an opening needs 51); one or two cards go on the
+// first meld of the felt they complete; one card in a joker's place wins the joker back.
+function humanLay() {
+  if (!myTurn()) return; const g = state.g, sel = [...state.sel];
+  if (g.phase === 'draw') { sfx.no(); say('Prends d\'abord une carte, à la pioche ou à la défausse.'); return; }
+  if (!sel.length) { sfx.no(); say('Soulève d\'abord les cartes à poser (touche-les).'); return; }
+  const split = sel.length >= 3 ? R.splitMelds(sel) : null;
+  if (split) { doAct({ type: 'lay', groups: split.groups }); return; }
+  if (g.opened[0]) {
+    for (let mi = 0; mi < g.melds.length; mi++) if (sel.length === 1 && !R.whySwap(g, mi, sel[0])) { doAct({ type: 'swap', mi, c: sel[0] }); return; }
+    for (let mi = 0; mi < g.melds.length; mi++) if (R.extendMeld(g.melds[mi], sel)) { doAct({ type: 'add', mi, ids: sel }); return; }
+  }
+  sfx.no(); say(sel.length < 3 && !g.opened[0] ? 'Une combinaison, c\'est au moins 3 cartes : une suite ou un brelan.' : g.opened[0] ? 'Ces cartes ne font ni une suite, ni un brelan, ni ne complètent une combinaison.' : 'Ces cartes ne font ni une suite ni un brelan.');
+}
+function humanMeld(mi) { // a meld of the felt touched, with cards held up
+  if (!myTurn()) return; const g = state.g, sel = [...state.sel];
+  if (!sel.length) { sfx.no(); say('Soulève d\'abord la carte à ajouter, puis touche la combinaison.'); return; }
+  if (sel.length === 1 && g.melds[mi].cards.some(R.isJ) && !R.whySwap(g, mi, sel[0])) { doAct({ type: 'swap', mi, c: sel[0] }); return; }
+  doAct({ type: 'add', mi, ids: sel });
+}
+function humanDiscard() {
+  if (!myTurn()) return; const g = state.g, sel = [...state.sel];
+  let c = sel.length === 1 ? sel[0] : !sel.length && state.keyed ? state.order[state.cur] : -1;
+  if (c === -1 || c === undefined) { sfx.no(); say(sel.length > 1 ? 'Ne soulève qu\'une carte pour la jeter.' : 'Soulève la carte à jeter.'); return; }
+  doAct({ type: 'discard', c });
+}
+function humanHint() {
+  const g = state.g, h = g.hands[0];
+  if (state.hint && state.hintT < tune.hint_time) { state.sel = new Set(state.hint.groups.flat()); state.hint = null; sfx.pick(); return; } // a second touch holds them up
+  const b = R.bestMelds(h, { open: !g.opened[0], need: g.took >= 0 ? g.took : undefined });
+  state.hintT = 0; sfx.hint();
+  if (!b.groups.length) { state.hint = null; say('Pas encore de combinaison dans ta main.'); return; }
+  state.hint = b;
+  const n = b.groups.length, pts = `${n} combinaison${n > 1 ? 's' : ''} : ${b.value} points`;
+  say(!g.opened[0] ? (b.value >= R.OPEN ? `${pts}, assez pour ouvrir. Touche encore Combinaisons pour les soulever.` : `${pts} ; il en manque ${R.OPEN - b.value} pour ouvrir.`) : `${pts}. Touche encore Combinaisons pour les soulever.`);
+}
+const selValue = () => { const s = state.sel.size >= 3 ? R.splitMelds([...state.sel]) : null; return s ? s.value : 0; };
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        const l = MENU.lv.find(b => inside(ev, b));
+        if (l) { saved.level = l.i; save(); sfx.tap(); }
+        else if (inside(ev, MENU.play)) { startRound(); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.rules)) { state.showRules = true; sfx.tap(); }
+      }
+      if (pressed('Enter') || pressed('Space')) { startRound(); scene = 'play'; }
+    },
+    draw() { drawMenu(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt; state.noteT += dt; state.hintT += dt;
+      if (state.hint && state.hintT > tune.hint_time) state.hint = null;
+      if (state.flash) state.flash.t += dt;
+      const g = state.g;
+      if (state.phase === 'over') state.endT += dt;
+      const T = targets(g), k = Math.min(1, dt * tune.card_speed);
+      for (let c = 0; c < 108; c++) { const t = T[c]; if (!t) continue; const d = disp[c]; d.x += (t[0] - d.x) * k; d.y += (t[1] - d.y) * k; d.s += ((t[3] || 1) - d.s) * k; d.a = (d.a || 0) + ((t[4] || 0) - (d.a || 0)) * k; }
+      // the computer: takes its card after a moment, then each gesture after a shorter one
+      state.ai = state.phase === 'play' && g.turn === 1;
+      if (state.ai && !state.showRules) {
+        state.aiT += dt;
+        if (state.aiT >= (g.phase === 'draw' ? tune.ai_delay : tune.ai_step)) { state.aiT = 0; doAct(R.aiStep(g, state.level, rng)); }
+      } else state.aiT = 0;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (state.phase === 'over') { if (state.endT > tune.end_delay) { if (inside(ev, BTN.endAgain)) { startRound(); sfx.tap(); } else if (inside(ev, BTN.endMenu)) { scene = 'title'; sfx.tap(); } } continue; }
+        if (inside(ev, BTN.lay)) { humanLay(); continue; }
+        if (inside(ev, BTN.discard)) { humanDiscard(); continue; }
+        if (inside(ev, BTN.sort)) { saved.sort = 1 - saved.sort; save(); refresh(); sfx.tap(); continue; }
+        if (inside(ev, BTN.hint)) { humanHint(); continue; }
+        if (inside(ev, BTN.again)) { startRound(); sfx.tap(); continue; }
+        if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); continue; }
+        if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); continue; }
+        const l = L();
+        if (inside(ev, { x: STOCK.x - 8, y: STOCK.y - 8, w: l.cw + 16, h: l.ch + 16 })) { humanStock(); continue; }
+        if (inside(ev, { x: DISCARD.x - 8, y: DISCARD.y - 8, w: l.cw + 16, h: l.ch + 16 })) { humanTake(); continue; }
+        // a card of the hand: the right-most one under the point (they overlap)
+        let done = false; const o = state.order;
+        for (let i = o.length - 1; i >= 0; i--) { const d = disp[o[i]]; if (ev.x >= d.x && ev.x <= d.x + l.cw && ev.y >= d.y && ev.y <= d.y + l.ch + tune.lift) { humanToggle(o[i]); done = true; break; } }
+        if (done) continue;
+        for (const mi in state.layout) { const b = state.layout[mi]; if (inside(ev, { x: b.x - 6, y: b.y - 6, w: b.w + 12, h: b.h + 12 })) { humanMeld(Number(mi)); break; } }
+      }
+      if (scene !== 'play') return;
+      const o = state.order;
+      if (state.cur >= o.length) state.cur = 0; // a card just left the hand: the cursor comes back to the first one
+      if (pressed('ArrowRight')) state.cur = (state.cur + 1) % Math.max(1, o.length);
+      if (pressed('ArrowLeft')) state.cur = (state.cur + o.length - 1) % Math.max(1, o.length);
+      if (state.phase === 'over') { if ((pressed('Enter') || pressed('Space')) && state.endT > tune.end_delay) startRound(); }
+      else if (!state.showRules) {
+        if (pressed('Space') && o.length) humanToggle(o[state.cur]);
+        if (pressed('Digit1')) humanStock();
+        if (pressed('Digit2')) humanTake();
+        if (pressed('KeyP') || pressed('Enter')) humanLay();
+        if (pressed('KeyD')) humanDiscard();
+        if (pressed('KeyT')) { saved.sort = 1 - saved.sort; save(); refresh(); }
+        if (pressed('KeyC')) humanHint();
+      }
+      if (pressed('Escape')) { if (state.showRules) state.showRules = false; else if (state.sel.size) state.sel.clear(); else scene = 'title'; }
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: the felt, the engraved cards and the embossed backs (the same as la Patience) --------------
+function drawFelt() {
+  const g = ctx.createRadialGradient(W * 0.42, H * 0.45, 80, W * 0.42, H * 0.45, W * 0.75);
+  g.addColorStop(0, '#2c6e4e'); g.addColorStop(1, '#173f2c');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,0.025)'; for (let i = 0; i < 900; i++) ctx.fillRect((i * 137) % W, (i * 271) % H, 1.5, 1.5); // the grain of the felt
+  ctx.fillStyle = 'rgba(0,0,0,0.05)'; for (let i = 0; i < 700; i++) ctx.fillRect((i * 193 + 7) % W, (i * 113 + 3) % H, 1.5, 1.5);
+  ctx.save(); ctx.strokeStyle = '#5b3a22'; ctx.lineWidth = 10; ctx.strokeRect(5, 5, W - 10, H - 10); ctx.strokeStyle = 'rgba(232,176,74,0.35)'; ctx.lineWidth = 1.5; ctx.strokeRect(12, 12, W - 24, H - 24); ctx.restore();
+}
+// Suit shapes, centred on (0, 0), about s high.
+function suitPath(c2, s, size) {
+  const k = size / 2; c2.beginPath();
+  if (s === 1) { c2.moveTo(0, k * 0.95); c2.bezierCurveTo(-k * 1.25, k * 0.05, -k * 0.85, -k * 1.05, 0, -k * 0.45); c2.bezierCurveTo(k * 0.85, -k * 1.05, k * 1.25, k * 0.05, 0, k * 0.95); }
+  else if (s === 2) { c2.moveTo(0, -k); c2.quadraticCurveTo(k * 0.35, -k * 0.3, k * 0.78, 0); c2.quadraticCurveTo(k * 0.35, k * 0.3, 0, k); c2.quadraticCurveTo(-k * 0.35, k * 0.3, -k * 0.78, 0); c2.quadraticCurveTo(-k * 0.35, -k * 0.3, 0, -k); }
+  else if (s === 0) { c2.moveTo(0, -k); c2.bezierCurveTo(k * 1.2, -k * 0.15, k * 0.85, k * 0.75, 0, k * 0.3); c2.bezierCurveTo(-k * 0.85, k * 0.75, -k * 1.2, -k * 0.15, 0, -k); c2.moveTo(0, k * 0.2); c2.quadraticCurveTo(k * 0.12, k * 0.75, k * 0.42, k); c2.lineTo(-k * 0.42, k); c2.quadraticCurveTo(-k * 0.12, k * 0.75, 0, k * 0.2); }
+  else { for (const [x, y] of [[0, -k * 0.45], [-k * 0.5, k * 0.12], [k * 0.5, k * 0.12]]) { c2.moveTo(x + k * 0.38, y); c2.arc(x, y, k * 0.38, 0, Math.PI * 2); } c2.moveTo(0, -k * 0.1); c2.quadraticCurveTo(k * 0.1, k * 0.7, k * 0.42, k); c2.lineTo(-k * 0.42, k); c2.quadraticCurveTo(-k * 0.1, k * 0.7, 0, -k * 0.1); }
+}
+function pip(c2, x, y, s, size, flip, engrave = false) {
+  c2.save(); c2.translate(x, y); if (flip) c2.rotate(Math.PI);
+  suitPath(c2, s, size); c2.fillStyle = s === 1 || s === 2 ? BRICK : INK; c2.fill();
+  if (engrave) { c2.clip(); c2.strokeStyle = 'rgba(255,245,225,0.45)'; c2.lineWidth = Math.max(0.6, size / 40); for (let i = -size; i < size; i += size / 9) { c2.beginPath(); c2.moveTo(i - size * 0.3, -size); c2.lineTo(i + size * 0.4, size); c2.stroke(); } }
+  c2.restore();
+}
+const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'V', 'D', 'R'];
+const LAYOUT = {
+  2: [[.5, .18], [.5, .82]], 3: [[.5, .18], [.5, .5], [.5, .82]], 4: [[.3, .18], [.7, .18], [.3, .82], [.7, .82]],
+  5: [[.3, .18], [.7, .18], [.5, .5], [.3, .82], [.7, .82]], 6: [[.3, .18], [.7, .18], [.3, .5], [.7, .5], [.3, .82], [.7, .82]],
+  7: [[.3, .18], [.7, .18], [.5, .34], [.3, .5], [.7, .5], [.3, .82], [.7, .82]], 8: [[.3, .18], [.7, .18], [.5, .34], [.3, .5], [.7, .5], [.5, .66], [.3, .82], [.7, .82]],
+  9: [[.3, .18], [.7, .18], [.3, .39], [.7, .39], [.5, .5], [.3, .61], [.7, .61], [.3, .82], [.7, .82]], 10: [[.3, .18], [.7, .18], [.5, .29], [.3, .39], [.7, .39], [.3, .61], [.7, .61], [.5, .71], [.3, .82], [.7, .82]],
+};
+// A court card: a bust engraved in ink, mirrored top and bottom as on old French cards.
+function bust(c2, w, h, r, s) {
+  const col = s === 1 || s === 2 ? BRICK : INK;
+  c2.save(); c2.lineWidth = 1.1; c2.strokeStyle = col; c2.fillStyle = col;
+  // shoulders and robe
+  c2.beginPath(); c2.moveTo(-w * 0.42, h * 0.5); c2.bezierCurveTo(-w * 0.4, h * 0.15, -w * 0.2, h * 0.08, 0, h * 0.08); c2.bezierCurveTo(w * 0.2, h * 0.08, w * 0.4, h * 0.15, w * 0.42, h * 0.5); c2.closePath();
+  c2.globalAlpha = 0.14; c2.fill(); c2.globalAlpha = 1; c2.stroke();
+  c2.globalAlpha = 0.5; for (let i = -3; i <= 3; i++) { if (!i) continue; c2.beginPath(); c2.moveTo(i * w * 0.035, h * 0.16); c2.quadraticCurveTo(i * w * 0.07, h * 0.32, i * w * 0.12, h * 0.5); c2.stroke(); } c2.globalAlpha = 1; // the folds of the robe, opening downwards
+  c2.beginPath(); c2.moveTo(0, h * 0.14); c2.lineTo(0, h * 0.5); c2.stroke(); // the robe's front seam
+  c2.beginPath(); c2.moveTo(-w * 0.18, h * 0.1); c2.quadraticCurveTo(0, h * 0.24, w * 0.18, h * 0.1); c2.stroke(); // a collar
+  // the head: a three-quarter profile
+  c2.beginPath(); c2.moveTo(-w * 0.1, -h * 0.02); c2.bezierCurveTo(-w * 0.16, -h * 0.12, -w * 0.13, -h * 0.26, 0, -h * 0.27); c2.bezierCurveTo(w * 0.12, -h * 0.26, w * 0.16, -h * 0.14, w * 0.1, -h * 0.04); c2.quadraticCurveTo(w * 0.04, h * 0.06, -w * 0.02, h * 0.05); c2.closePath();
+  c2.fillStyle = IVORY; c2.fill(); c2.stroke();
+  c2.beginPath(); c2.moveTo(w * 0.03, -h * 0.17); c2.lineTo(w * 0.07, -h * 0.12); c2.lineTo(w * 0.03, -h * 0.11); c2.moveTo(-w * 0.04, -h * 0.17); c2.lineTo(-w * 0.0, -h * 0.17); c2.moveTo(-w * 0.03, -h * 0.07); c2.quadraticCurveTo(w * 0.02, -h * 0.05, w * 0.05, -h * 0.08); c2.stroke(); // eye, nose, mouth
+  c2.fillStyle = col;
+  if (r === 13) { // the king: a crown with points and a beard
+    c2.beginPath(); c2.moveTo(-w * 0.15, -h * 0.25); c2.lineTo(-w * 0.17, -h * 0.4); c2.lineTo(-w * 0.08, -h * 0.31); c2.lineTo(0, -h * 0.44); c2.lineTo(w * 0.08, -h * 0.31); c2.lineTo(w * 0.17, -h * 0.4); c2.lineTo(w * 0.15, -h * 0.25); c2.closePath(); c2.fill();
+    c2.beginPath(); c2.moveTo(-w * 0.1, -h * 0.03); c2.quadraticCurveTo(0, h * 0.12, w * 0.1, -h * 0.04); c2.stroke(); c2.beginPath(); c2.moveTo(-w * 0.06, h * 0.0); c2.lineTo(-w * 0.03, h * 0.06); c2.moveTo(w * 0.05, -h * 0.01); c2.lineTo(w * 0.02, h * 0.06); c2.stroke();
+  } else if (r === 12) { // the queen: a small diadem and long hair
+    c2.beginPath(); c2.moveTo(-w * 0.13, -h * 0.26); c2.quadraticCurveTo(0, -h * 0.36, w * 0.13, -h * 0.26); c2.lineTo(w * 0.1, -h * 0.3); c2.lineTo(0, -h * 0.37); c2.lineTo(-w * 0.1, -h * 0.3); c2.closePath(); c2.fill();
+    for (const sx of [-1, 1]) { c2.beginPath(); c2.moveTo(sx * w * 0.13, -h * 0.22); c2.bezierCurveTo(sx * w * 0.24, -h * 0.1, sx * w * 0.2, h * 0.05, sx * w * 0.26, h * 0.14); c2.stroke(); c2.beginPath(); c2.moveTo(sx * w * 0.1, -h * 0.24); c2.bezierCurveTo(sx * w * 0.2, -h * 0.1, sx * w * 0.15, h * 0.02, sx * w * 0.2, h * 0.12); c2.stroke(); }
+  } else { // the jack: a flat cap with a feather
+    c2.beginPath(); c2.ellipse(0, -h * 0.27, w * 0.18, h * 0.045, -0.1, 0, Math.PI * 2); c2.fill();
+    c2.beginPath(); c2.moveTo(w * 0.1, -h * 0.29); c2.bezierCurveTo(w * 0.22, -h * 0.42, w * 0.32, -h * 0.38, w * 0.3, -h * 0.3); c2.bezierCurveTo(w * 0.24, -h * 0.34, w * 0.18, -h * 0.32, w * 0.1, -h * 0.29); c2.stroke();
+  }
+  c2.restore();
+}
+const faces = new Map();
+// Draws card c (or its back, c = -1) once into its own small canvas, at the screen's resolution.
+function cardImage(c) {
+  const l = L(), key = c + ':' + l.cw + ':' + ratio;
+  if (faces.has(key)) return faces.get(key);
+  const cv = document.createElement('canvas'), w = l.cw, h = l.ch; cv.width = Math.ceil(w * ratio); cv.height = Math.ceil(h * ratio);
+  const c2 = cv.getContext('2d'); c2.scale(ratio, ratio);
+  rrect(0.5, 0.5, w - 1, h - 1, w * 0.07, c2);
+  if (c < 0) { // the back: bordeaux paper embossed with a lattice of diamonds
+    c2.fillStyle = '#f2e8d4'; c2.fill(); c2.strokeStyle = 'rgba(80,50,30,0.5)'; c2.lineWidth = 1; c2.stroke();
+    const m = w * 0.07; c2.save(); rrect(m, m, w - 2 * m, h - 2 * m, w * 0.04, c2); c2.clip();
+    c2.fillStyle = '#6e1f2b'; c2.fillRect(0, 0, w, h);
+    const step = w / 7;
+    for (const [col, off] of [['rgba(255,220,200,0.22)', 0.8], ['rgba(30,0,5,0.45)', -0.8]]) { c2.strokeStyle = col; c2.lineWidth = 1.2; for (let i = -h; i < w + h; i += step) { c2.beginPath(); c2.moveTo(i + off, 0); c2.lineTo(i + h + off, h); c2.stroke(); c2.beginPath(); c2.moveTo(i + off, h); c2.lineTo(i + h + off, 0); c2.stroke(); } }
+    c2.fillStyle = 'rgba(255,215,160,0.5)'; for (let i = 0; i < w + h; i += step) for (let j = 0; j < h + step; j += step) { c2.beginPath(); c2.moveTo(i, j - 2.5); c2.lineTo(i + 2.5, j); c2.lineTo(i, j + 2.5); c2.lineTo(i - 2.5, j); c2.fill(); }
+    c2.restore(); rrect(m, m, w - 2 * m, h - 2 * m, w * 0.04, c2); c2.strokeStyle = 'rgba(200,160,90,0.8)'; c2.lineWidth = 1.2; c2.stroke();
+    faces.set(key, cv); return cv;
+  }
+  if (c === 52) { // the joker: the jester engraved twice, head to tail, JOKER down the corners
+    const gr = c2.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#fbf6ea'); gr.addColorStop(1, '#efe4cc'); c2.fillStyle = gr; c2.fill();
+    c2.strokeStyle = 'rgba(80,60,40,0.55)'; c2.lineWidth = 1; c2.stroke();
+    rrect(3.5, 3.5, w - 7, h - 7, w * 0.05, c2); c2.strokeStyle = 'rgba(190,140,60,0.7)'; c2.stroke();
+    for (const turn of [false, true]) {
+      c2.save(); if (turn) { c2.translate(w, h); c2.rotate(Math.PI); }
+      c2.font = `700 ${Math.round(w * 0.12)}px ${SERIF}`; c2.textAlign = 'center'; c2.textBaseline = 'middle';
+      'JOKER'.split('').forEach((ch, i) => { c2.fillStyle = i % 2 ? INK : BRICK; c2.fillText(ch, w * 0.11, h * 0.08 + i * w * 0.13); });
+      c2.restore();
+    }
+    const fx0 = w * 0.2, fy0 = h * 0.1, fw = w * 0.6, fh = h * 0.8;
+    c2.save(); c2.beginPath(); c2.rect(fx0, fy0, fw, fh); c2.clip();
+    c2.strokeStyle = INK; c2.globalAlpha = 0.12; c2.lineWidth = 0.8; for (let i = -fh; i < fw + fh; i += 4) { c2.beginPath(); c2.moveTo(fx0 + i, fy0); c2.lineTo(fx0 + i - fh, fy0 + fh); c2.stroke(); } c2.globalAlpha = 1;
+    for (const turn of [false, true]) { c2.save(); c2.translate(w / 2, h / 2); if (turn) c2.rotate(Math.PI); c2.translate(0, -fh * 0.25); jester(c2, fw, fh * 0.5); c2.restore(); }
+    c2.restore();
+    c2.strokeStyle = GOLD; c2.lineWidth = 1.4; c2.strokeRect(fx0, fy0, fw, fh); c2.beginPath(); c2.moveTo(fx0, h / 2); c2.lineTo(fx0 + fw, h / 2); c2.globalAlpha = 0.6; c2.stroke(); c2.globalAlpha = 1;
+    faces.set(key, cv); return cv;
+  }
+  const s = R.suit(c), r = R.rank(c), col = s === 1 || s === 2 ? BRICK : INK;
+  const gr = c2.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#fbf6ea'); gr.addColorStop(1, '#efe4cc'); c2.fillStyle = gr; c2.fill();
+  c2.strokeStyle = 'rgba(80,60,40,0.55)'; c2.lineWidth = 1; c2.stroke();
+  rrect(3.5, 3.5, w - 7, h - 7, w * 0.05, c2); c2.strokeStyle = 'rgba(120,90,55,0.25)'; c2.stroke(); // a fine inner rule
+  // the corner indices, top-left and (turned) bottom-right
+  for (const turn of [false, true]) {
+    c2.save(); if (turn) { c2.translate(w, h); c2.rotate(Math.PI); }
+    c2.fillStyle = col; c2.font = `700 ${Math.round(w * 0.2)}px ${SERIF}`; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(RANKS[r - 1], w * 0.13, h * 0.1);
+    pip(c2, w * 0.13, h * 0.22, s, w * 0.13, false);
+    c2.restore();
+  }
+  if (r === 1) { // the ace: one large engraved pip in a ring of fine strokes
+    c2.save(); c2.translate(w / 2, h / 2); c2.strokeStyle = col; c2.globalAlpha = 0.35; c2.lineWidth = 0.8;
+    for (let i = 0; i < 36; i++) { const a = i * Math.PI / 18; c2.beginPath(); c2.moveTo(Math.cos(a) * w * 0.3, Math.sin(a) * w * 0.3); c2.lineTo(Math.cos(a) * w * 0.36, Math.sin(a) * w * 0.36); c2.stroke(); }
+    c2.restore(); pip(c2, w / 2, h / 2, s, w * 0.46, false, true);
+  } else if (r <= 10) {
+    const big = w * (r <= 3 ? 0.24 : 0.2);
+    for (const [px, py] of LAYOUT[r]) pip(c2, w * (0.2 + px * 0.6), h * (0.14 + py * 0.72), s, big, py > 0.55, w > 70);
+  } else { // V, D, R: a framed, hatched panel with the bust drawn twice, head to tail
+    const fx0 = w * 0.2, fy0 = h * 0.13, fw = w * 0.6, fh = h * 0.74;
+    c2.save(); c2.beginPath(); c2.rect(fx0, fy0, fw, fh); c2.clip();
+    c2.strokeStyle = col; c2.globalAlpha = 0.16; c2.lineWidth = 0.8; for (let i = -fh; i < fw + fh; i += 4) { c2.beginPath(); c2.moveTo(fx0 + i, fy0); c2.lineTo(fx0 + i - fh, fy0 + fh); c2.stroke(); } c2.globalAlpha = 1;
+    for (const turn of [false, true]) { c2.save(); c2.translate(w / 2, h / 2); if (turn) c2.rotate(Math.PI); c2.translate(0, -fh * 0.25); bust(c2, fw, fh * 0.5, r, s); c2.restore(); }
+    c2.restore();
+    c2.strokeStyle = col; c2.lineWidth = 1.2; c2.strokeRect(fx0, fy0, fw, fh); c2.beginPath(); c2.moveTo(fx0, h / 2); c2.lineTo(fx0 + fw, h / 2); c2.globalAlpha = 0.5; c2.stroke(); c2.globalAlpha = 1;
+    pip(c2, fx0 + fw * 0.2, fy0 + fh * 0.1, s, w * 0.1, false); pip(c2, fx0 + fw * 0.8, fy0 + fh * 0.9, s, w * 0.1, true);
+  }
+  faces.set(key, cv); return cv;
+}
+function drawCard(c, x, y, up, opts = {}) {
+  const l = L(); let sx = 1, face = up;
+  if (flips[c] !== undefined && up) { const f = flips[c]; sx = Math.abs(Math.cos(Math.PI * f)); face = f >= 0.5; }
+  ctx.save(); ctx.translate(x + l.cw / 2, y + l.ch / 2); ctx.scale(Math.max(0.02, sx), 1);
+  if (!CHEAP) { ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = opts.lift ? 14 : 4; ctx.shadowOffsetY = opts.lift ? 8 : 2; }
+  ctx.drawImage(cardImage(face ? c : -1), -l.cw / 2, -l.ch / 2, l.cw, l.ch);
+  ctx.restore();
+  if (opts.ring) { ctx.save(); rrect(x - 3, y - 3, l.cw + 6, l.ch + 6, l.cw * 0.09); ctx.strokeStyle = opts.ring; ctx.lineWidth = 3; ctx.stroke(); ctx.restore(); }
+}
+function slot(x, y, kind) { // an empty place: a fine gold line, with a mark for what goes there
+  const l = L();
+  ctx.save(); rrect(x, y, l.cw, l.ch, l.cw * 0.07); ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fill(); ctx.setLineDash([6, 4]); ctx.strokeStyle = 'rgba(232,176,74,0.6)'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.restore();
+  ctx.save(); ctx.globalAlpha = 0.32;
+  if (typeof kind === 'number') { ctx.translate(0, 0); pip(ctx, x + l.cw / 2, y + l.ch / 2, kind, l.cw * 0.42, false); }
+  else if (kind === 'K') text('R', x + l.cw / 2, y + l.ch / 2, l.cw * 0.4, GOLD, 'center', 700, SERIF);
+  else if (kind === 'loop') { ctx.strokeStyle = GOLD; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x + l.cw / 2, y + l.ch / 2, l.cw * 0.22, -0.5, Math.PI * 1.6); ctx.stroke(); ctx.fillStyle = GOLD; const a = Math.PI * 1.6, cx = x + l.cw / 2 + Math.cos(a) * l.cw * 0.22, cy = y + l.ch / 2 + Math.sin(a) * l.cw * 0.22; ctx.beginPath(); ctx.moveTo(cx + 9, cy - 2); ctx.lineTo(cx - 3, cy - 9); ctx.lineTo(cx - 2, cy + 6); ctx.fill(); }
+  ctx.restore();
+}
+function button(b, fill = PAPER, enabled = true, glow = 0) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.5;
+  if (glow) { ctx.save(); ctx.shadowColor = `rgba(255,205,110,${glow})`; ctx.shadowBlur = 22; rrect(b.x, b.y, b.w, b.h, 10); ctx.fillStyle = 'rgba(255,205,110,0.4)'; ctx.fill(); ctx.restore(); }
+  paperCard(b.x, b.y, b.w, b.h, 10, fill, enabled ? 3 : 1); ctx.restore();
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 14 ? 18 : 19, enabled ? INK : MUTED, 'center', 700);
+}
+function arrow(x1, y1, x2, y2, t) { // the hint: a golden arrow that breathes
+  const a = 0.6 + 0.4 * Math.sin(t * 5), mx = (x1 + x2) / 2, my = Math.min(y1, y2) - 60;
+  ctx.save(); ctx.strokeStyle = `rgba(255,205,110,${a})`; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 6; ctx.lineCap = 'round'; if (!CHEAP) { ctx.shadowColor = 'rgba(255,200,90,0.9)'; ctx.shadowBlur = 12; }
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx, my, x2, y2); ctx.stroke();
+  const ang = Math.atan2(y2 - my, x2 - mx); ctx.beginPath(); ctx.moveTo(x2 + Math.cos(ang) * 8, y2 + Math.sin(ang) * 8); ctx.lineTo(x2 + Math.cos(ang + 2.6) * 18, y2 + Math.sin(ang + 2.6) * 18); ctx.lineTo(x2 + Math.cos(ang - 2.6) * 18, y2 + Math.sin(ang - 2.6) * 18); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function cardAt(c, x, y, up, s = 1, a = 0, opts = {}) { ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(s, s); drawCard(c, 0, 0, up, opts); ctx.restore(); }
+// The joker: a jester's bust engraved in ink, a three-pointed cap with bells, mirrored head to tail.
+function jester(c2, w, h) {
+  c2.save(); c2.lineWidth = 1.1; c2.strokeStyle = INK; c2.fillStyle = INK;
+  c2.beginPath(); c2.moveTo(-w * 0.4, h * 0.5); c2.bezierCurveTo(-w * 0.38, h * 0.16, -w * 0.2, h * 0.1, 0, h * 0.1); c2.bezierCurveTo(w * 0.2, h * 0.1, w * 0.38, h * 0.16, w * 0.4, h * 0.5); c2.closePath();
+  c2.globalAlpha = 0.14; c2.fill(); c2.globalAlpha = 1; c2.stroke();
+  for (let i = -2; i <= 2; i++) { c2.beginPath(); c2.moveTo(i * w * 0.1 - w * 0.05, h * 0.12); c2.lineTo(i * w * 0.1, h * 0.2); c2.lineTo(i * w * 0.1 + w * 0.05, h * 0.12); c2.stroke(); } // the pointed collar
+  c2.beginPath(); c2.ellipse(0, -h * 0.08, w * 0.12, h * 0.16, 0, 0, Math.PI * 2); c2.fillStyle = IVORY; c2.fill(); c2.stroke(); // the face
+  c2.beginPath(); c2.arc(-w * 0.045, -h * 0.12, w * 0.012, 0, Math.PI * 2); c2.arc(w * 0.045, -h * 0.12, w * 0.012, 0, Math.PI * 2); c2.fillStyle = INK; c2.fill();
+  c2.beginPath(); c2.moveTo(-w * 0.06, -h * 0.03); c2.quadraticCurveTo(0, h * 0.03, w * 0.06, -h * 0.03); c2.stroke(); // the grin
+  // the cap: three floppy points, each ending in a bell
+  for (const [dx, tip] of [[-1, [-w * 0.36, -h * 0.12]], [0, [0, -h * 0.48]], [1, [w * 0.36, -h * 0.12]]]) {
+    c2.beginPath(); c2.moveTo(-w * 0.13 + dx * w * 0.04, -h * 0.2); c2.quadraticCurveTo(dx * w * 0.2, -h * 0.42, tip[0], tip[1]); c2.quadraticCurveTo(dx * w * 0.12, -h * 0.3, w * 0.13 + dx * w * 0.04, -h * 0.2); c2.closePath();
+    c2.fillStyle = dx === 0 ? BRICK : INK; c2.globalAlpha = 0.85; c2.fill(); c2.globalAlpha = 1; c2.stroke();
+    c2.beginPath(); c2.arc(tip[0], tip[1], w * 0.035, 0, Math.PI * 2); c2.fillStyle = GOLD; c2.fill(); c2.stroke();
+  }
+  c2.restore();
+}
+function nameTag(p, x, y, active) {
+  const g = state.g, label = `${NAMES[p]}${p === 0 ? '' : ' · ' + R.LEVELS[state.level]}`, n = g.hands[p].length, w = 220;
+  paperCard(x - w / 2, y, w, 34, 8, active ? '#fff3bf' : PAPER, active ? 4 : 2);
+  if (active) { rrect(x - w / 2 + 2, y + 2, w - 4, 30, 7); ctx.strokeStyle = '#b8862f'; ctx.lineWidth = 2.5; ctx.stroke(); }
+  text(label, x - w / 2 + 12, y + 18, 15, INK, 'left', 700, SERIF);
+  text(`${n} carte${n > 1 ? 's' : ''}`, x + w / 2 - 10, y + 18, 14, MUTED, 'right', 700);
+}
+// The opening gauge: an engraved « 51 » that fills as the cards held up add up.
+function gauge(x, y, v, w = 250) {
+  const k = Math.min(1, v / R.OPEN), okk = v >= R.OPEN;
+  paperCard(x, y, w, 34, 8, PAPER, 2);
+  text('Ouverture', x + 12, y + 18, 14, MUTED, 'left', 700);
+  rrect(x + 92, y + 11, w - 160, 12, 6); ctx.fillStyle = 'rgba(90,70,45,0.18)'; ctx.fill();
+  if (k > 0) { rrect(x + 92, y + 11, Math.max(12, (w - 160) * k), 12, 6); ctx.fillStyle = okk ? '#3f8f5a' : GOLD; ctx.fill(); }
+  text(`${v} / 51`, x + w - 12, y + 18, 16, okk ? '#2f7a48' : INK, 'right', 700, SERIF);
+}
+function drawTable() {
+  const g = state.g, l = L();
+  // the two zones of melds, each with a faint engraved label
+  for (const o of [1, 0]) { const z = ZONES[o]; ctx.save(); rrect(z.x - 8, z.y, z.w + 16, z.h, 12); ctx.fillStyle = 'rgba(0,0,0,0.08)'; ctx.fill(); ctx.setLineDash([5, 5]); ctx.strokeStyle = 'rgba(232,176,74,0.28)'; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore(); text(z.label + (g.opened[o] ? '' : ' · pas encore ouvert'), z.x, z.y + 12, 12.5, '#d9c9a3', 'left', 700); }
+  if (!g.stock.length) slot(STOCK.x, STOCK.y, 'none');
+  if (!g.discard.length) slot(DISCARD.x, DISCARD.y, 'none');
+  text(`Pioche · ${g.stock.length}`, STOCK.x + l.cw / 2, STOCK.y - 14, 13, '#d9c9a3', 'center', 700);
+  text('Défausse', DISCARD.x + l.cw / 2, DISCARD.y - 14, 13, '#d9c9a3', 'center', 700);
+  const mine = myTurn();
+  if (mine && g.phase === 'draw') { const pulse = 0.35 + 0.25 * Math.sin(state.t * 4); for (const b of [STOCK, DISCARD]) { if (b === DISCARD && !g.discard.length) continue; ctx.save(); rrect(b.x - 6, b.y - 6, l.cw + 12, l.ch + 12, 9); ctx.strokeStyle = `rgba(255,214,120,${pulse + 0.3})`; ctx.lineWidth = 3; ctx.stroke(); ctx.restore(); } }
+  // the cards: stock, discard, melds, Léon's hand, then yours on top
+  const order = []; g.stock.forEach(c => order.push(c)); g.discard.forEach(c => order.push(c)); g.melds.forEach(m => m.cards.forEach(c => order.push(c))); g.hands[1].forEach(c => order.push(c)); state.order.forEach(c => order.push(c));
+  const T = targets(g), ringOf = {};
+  if (state.hint) state.hint.groups.forEach((gr, i) => gr.forEach(c => { ringOf[c] = HINT_COLORS[i % HINT_COLORS.length]; }));
+  for (const c of order) {
+    const t = T[c], d = disp[c]; if (!t) continue;
+    const ring = c === g.owe && g.turn === 0 ? '#9fd3ff' : ringOf[c] || (c === g.took && g.turn === 0 ? BRICK : null);
+    cardAt(R.face(c), d.x, d.y, t[2], d.s, d.a || 0, { ring, lift: state.sel.has(c) });
+  }
+  // the opening just made: the melds glow for a moment
+  if (state.flash && state.flash.t < 1.6) { const a = 1 - state.flash.t / 1.6; for (const mi in state.layout) { if (g.melds[mi].o !== state.flash.o) continue; const b = state.layout[mi]; ctx.save(); rrect(b.x - 5, b.y - 5, b.w + 10, b.h + 10, 8); ctx.strokeStyle = `rgba(255,214,120,${a})`; ctx.lineWidth = 4; if (!CHEAP) { ctx.shadowColor = 'rgba(255,200,90,0.9)'; ctx.shadowBlur = 14; } ctx.stroke(); ctx.restore(); } }
+  // the players
+  nameTag(1, SEAT[0], 122, state.phase === 'play' && g.turn === 1);
+  if (state.ai) text('réfléchit…', SEAT[0] + 170, 139, 13, '#f6efdf', 'left', 700);
+  nameTag(0, 250, 506, mine);
+  if (!g.opened[0] && state.phase === 'play') gauge(390, 506, selValue());
+  else if (state.phase === 'play') text('Tu as ouvert : pose, complète, reprends un joker.', 400, 523, 14, '#d9c9a3', 'left', 700);
+  // keyboard cursor
+  if (state.keyed && state.phase === 'play' && state.order.length) { const d = disp[state.order[state.cur]]; if (d) { ctx.save(); ctx.setLineDash([6, 5]); ctx.lineDashOffset = -state.t * 18; ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2.5; rrect(d.x - 4, d.y - 4, l.cw + 8, l.ch + 8, 10); ctx.stroke(); ctx.restore(); } }
+}
+function drawPanel() {
+  const g = state.g, x = PANEL.x, w = PANEL.w;
+  text('Le Salon de cartes', x, 28, 15, '#d9c9a3', 'left', 700);
+  text(TITLE, x, 62, 32, '#f6efdf', 'left', 700, SERIF);
+  paperCard(x, 96, w, 186, 12, PAPER, 4);
+  text(`Manche n° ${state.round}`, x + 18, 124, 20, INK, 'left', 700, SERIF);
+  text(`Contre Léon · ${R.LEVELS[state.level]}`, x + 18, 150, 14, MUTED, 'left', 700);
+  const myPts = g.melds.filter(m => m.o === 0).reduce((a, m) => a + m.value, 0);
+  text('Tes points posés', x + 18, 186, 15, MUTED, 'left', 700); text(g.opened[0] ? String(myPts) : 'pas encore ouvert', x + w - 18, 186, g.opened[0] ? 18 : 15, INK, 'right', 700);
+  text('Cartes dans la pioche', x + 18, 218, 15, MUTED, 'left', 700); text(String(g.stock.length), x + w - 18, 218, 18, INK, 'right', 700);
+  text(`Manches gagnées · ${R.LEVELS[state.level]}`, x + 18, 252, 15, MUTED, 'left', 700); text(String(winsAt(state.level).length), x + w - 18, 252, 26, INK, 'right', 700, SERIF);
+  const mine = myTurn() && g.phase === 'play';
+  button(BTN.lay, '#d3f9d8', mine && state.sel.size > 0); button(BTN.discard, '#efe4cc', mine && state.sel.size === 1);
+  button(Object.assign({}, BTN.sort, { label: saved.sort === 0 ? 'Trier : valeur' : 'Trier : couleur' })); button(BTN.hint, PAPER, true, state.hint ? 0.6 : 0);
+  button(BTN.again); button(BTN.rules); button(BTN.menu);
+  text('Touche la pioche ou la défausse, puis', x, 566, 14, '#d9c9a3', 'left', 600);
+  text('soulève tes cartes et touche Poser ou Jeter.', x, 588, 14, '#d9c9a3', 'left', 600);
+  text('Pour compléter : une carte, puis la combinaison.', x, 610, 14, '#d9c9a3', 'left', 600);
+  text('Clavier : ← → Espace · 1 pioche · 2 défausse', x, 640, 14, '#d9c9a3', 'left', 600);
+  text('P poser · D jeter · T trier · C combinaisons', x, 662, 14, '#d9c9a3', 'left', 600);
+}
+function drawStrip() {
+  const w = 860, x = 20;
+  paperCard(x, 12, w, 34, 8, '#efe4cc', 2);
+  const g = state.g, mine = myTurn();
+  let msg;
+  if (state.note && (state.noteT < 6 || !mine)) msg = state.note;
+  else if (mine && g.phase === 'draw') msg = 'À toi : prends une carte, à la pioche ou à la défausse.';
+  else if (mine && g.took >= 0) msg = `Ouvre à 51 avec ${cardName(g.took)} (entourée), puis jette une carte.`;
+  else if (mine && g.owe >= 0) msg = 'Pose le joker repris (entouré de bleu) sur une combinaison ou dans une nouvelle.';
+  else if (mine && !g.opened[0]) msg = 'Soulève des suites et des brelans qui font 51 points pour ouvrir, ou jette une carte.';
+  else if (mine) msg = 'Pose, complète les combinaisons du feutre, puis jette une carte.';
+  else msg = 'Prends une carte · pose des suites et des brelans (51 points pour ouvrir) · jette une carte';
+  const isNote = msg === state.note;
+  text(msg, x + w / 2, 29, msg.length > 100 ? 13.5 : 15, isNote ? BRICK : INK, 'center', 700);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawFelt(); drawStrip(); drawTable(); drawPanel();
+  if (state.phase === 'over' && state.endT > tune.end_delay) drawEnd();
+  if (state.showRules) drawRules();
+}
+function drawEnd() {
+  const g = state.g, w = g.winner;
+  ctx.fillStyle = 'rgba(10,30,20,0.35)'; ctx.fillRect(0, 0, 905, H);
+  paperCard(208, 210, 500, 310, 18, PAPER, 8);
+  text(w === 0 ? 'Tu as gagné la manche !' : w === -2 ? 'Égalité !' : `${NAMES[w]} gagne la manche`, 458, 256, 28, INK, 'center', 700, SERIF);
+  text(g.reason === 'blocked' ? 'La pioche est épuisée : la main la plus légère gagne.' : w === 0 ? 'Ta main est vide.' : `${NAMES[w]} a posé ou jeté sa dernière carte.`, 458, 296, 15, MUTED, 'center', 700);
+  const pts = g.hands.map(h => h.reduce((a, c) => a + R.handPts(c), 0));
+  text('Points restés en main', 458, 336, 15, MUTED, 'center', 700);
+  text(`Toi : ${pts[0]}  ·  Léon : ${pts[1]}`, 458, 362, 20, INK, 'center', 700, SERIF);
+  text('Léon a abattu ses cartes, en haut.', 458, 392, 14, MUTED, 'center', 700);
+  text(`Manches gagnées contre ${R.LEVELS[state.level]} : ${winsAt(state.level).length}`, 458, 420, 15, INK, 'center', 700);
+  button(BTN.endAgain, '#d3f9d8'); button(BTN.endMenu);
+}
+function miniCard(c, x, y, w, up = true) { const l = L(), k = w / l.cw; ctx.save(); ctx.translate(x, y); ctx.scale(k, k); if (!CHEAP) { ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 2; } ctx.drawImage(cardImage(up ? c : -1), 0, 0, l.cw, l.ch); ctx.restore(); }
+const F = (r, s) => s * 13 + r - 1;
+function drawRules() {
+  ctx.fillStyle = 'rgba(5,20,12,0.6)'; ctx.fillRect(0, 0, W, H);
+  paperCard(120, 50, 1040, 640, 18, PAPER, 8);
+  text('Les règles du Rami', 640, 92, 30, INK, 'center', 700, SERIF);
+  const cw = 46, row = (cards, x, y, step = 24) => cards.forEach((c, i) => miniCard(c, x + i * step, y, cw));
+  const panels = [
+    ['Prendre et jeter', 'À ton tour, prends la carte de la pioche ou celle du dessus de la défausse. Pose si tu peux, puis jette une carte.', () => { miniCard(-1, 205, 132, 54, false); miniCard(F(7, 1), 275, 140, 54); }],
+    ['Suites et brelans', 'Une suite : 3 cartes ou plus qui se suivent, même couleur (l\'As en bas ou en haut). Un brelan : 3 ou 4 cartes de même valeur, couleurs différentes. Un joker remplace une carte.', () => { row([F(5, 2), F(6, 2), F(7, 2)], 418, 128); row([F(12, 0), F(12, 1), 52], 478, 176); }],
+    ['Ouvrir à 51', 'Ta première pose doit faire 51 points : figures 10, As 11 (1 en bas d\'une suite). Une carte prise à la défausse avant d\'ouvrir doit servir à l\'ouverture.', () => { row([F(11, 3), F(12, 3), F(13, 3)], 668, 128); row([F(1, 0), F(1, 1), F(1, 2)], 728, 176); }],
+    ['Compléter et gagner', 'Une fois ouvert, complète aussi les combinaisons de l\'autre, et reprends un joker en posant la vraie carte à sa place. Le premier qui vide sa main gagne.', () => { row([F(9, 1), 52, F(11, 1)], 918, 128); miniCard(F(10, 1), 1010, 186, cw); }],
+  ];
+  panels.forEach(([t, body, pic], i) => {
+    const x = 150 + i * 250; paperCard(x, 116, 230, 450, 12, '#efe4cc', 2); pic();
+    text(t, x + 115, 270, 19, INK, 'center', 700, SERIF);
+    wrapText(body, x + 16, 304, 198, 15, INK, 600);
+  });
+  text('Deux jeux de 52 cartes et 4 jokers, 13 cartes chacun. Contre Léon, à 3 niveaux. Pas de chrono.', 640, 590, 15, MUTED, 'center', 700);
+  button(BTN.close, '#d3f9d8');
+}
+function drawMenu() {
+  ctx.setTransform(...baseTransform);
+  drawFelt();
+  text('Le Salon de cartes', 340, 60, 18, '#d9c9a3', 'center', 700);
+  text(TITLE, 340, 104, 44, '#f6efdf', 'center', 700, SERIF);
+  // a run of hearts with the joker in it, fanned
+  [F(9, 1), F(10, 1), 52, F(12, 1), F(13, 1)].forEach((c, i) => { ctx.save(); ctx.translate(340, 640); ctx.rotate((i - 2) * 0.14); ctx.scale(1.45, 1.45); drawCard(c, -36, -300, true); ctx.restore(); });
+  paperCard(704, 104, 552, 560, 16, PAPER, 4);
+  text('Ton adversaire : Léon', 724, 140, 24, INK, 'left', 700, SERIF);
+  text('Son niveau', 724, 214, 16, MUTED, 'left', 700);
+  const on = (b, yes) => { button(b, yes ? '#fff3bf' : PAPER); if (yes) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 9); ctx.strokeStyle = BRICK; ctx.lineWidth = 3; ctx.stroke(); } };
+  MENU.lv.forEach(b => on(b, saved.level === b.i));
+  text(['Il pioche et ouvre dès qu\'il peut.', 'Il garde paires et suites, et ouvre au plus vite.', 'Il retient ce que tu prends et ce que tu jettes.'][saved.level], 724, 306, 14, MUTED, 'left', 600);
+  button(MENU.play, '#d3f9d8'); button(MENU.rules);
+  text('Manches gagnées', 724, 500, 18, INK, 'left', 700, SERIF);
+  R.LEVELS.forEach((n, i) => text(`${n} : ${winsAt(i).length}`, 724 + i * 175, 532, 15, INK, 'left', 700));
+  text('Rami 51 : deux jeux et 4 jokers, ouverture à 51 points.', 724, 584, 14, MUTED, 'left', 600);
+  text('Pas de chrono.', 724, 608, 14, MUTED, 'left', 600);
+  if (state.showRules) drawRules();
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawFelt();
+  text('Figures du Rami', W / 2, 36, 30, '#f6efdf', 'center', 700, SERIF);
+  const l = L(), lab = (s, x, y) => text(s, x, y, 14, '#f6efdf', 'center', 700, SERIF);
+  drawCard(52, 40, 70, true); drawCard(52, 124, 70, true); lab('Les 4 jokers', 118, 186);
+  [F(12, 0), F(13, 0), F(1, 0)].forEach((c, i) => cardAt(c, 250 + i * 26, 76, true, 0.8)); lab('D-R-A : l\'As en haut', 315, 186);
+  [F(7, 1), F(7, 2), F(7, 3), 52].forEach((c, i) => cardAt(c, 430 + i * 26, 76, true, 0.8)); lab('Carré de 7 avec un joker', 505, 186);
+  [0, 1, 2, 3, 4, 5].forEach(i => cardAt(-1 + 0 * i, 640 + i * 15, 80, false, 0.55)); lab('Léon, de dos', 700, 186);
+  const save0 = state.g; state.g = R.newRound(1, 0); nameTag(1, 900, 92, true); gauge(790, 140, 34, 250); state.g = save0; lab('Étiquette, jauge d\'ouverture', 925, 186);
+  [F(3, 2), F(4, 2), F(5, 2), F(9, 0), F(9, 1), F(9, 3), F(11, 1), 52].forEach((c, i) => drawCard(c, 50 + i * 50, 300 - (i < 3 ? 22 : 0), true, { ring: i < 3 ? HINT_COLORS[0] : i < 6 ? HINT_COLORS[1] : null, lift: i < 3 }));
+  lab('Ta main : cartes soulevées, combinaisons entourées', 260, 440);
+  [F(4, 3), F(5, 3), 52, F(7, 3)].forEach((c, i) => cardAt(c, 520 + i * 16, 300, true, tune.meld_scale)); lab('Une suite posée, joker en 6', 560, 440);
+  [F(10, 0), F(10, 2), F(10, 3)].forEach((c, i) => cardAt(c, 700 + i * 16, 300, true, tune.meld_scale)); lab('Un brelan posé', 730, 440);
+  miniCard(-1, 860, 290, l.cw); miniCard(F(2, 1), 960, 290, l.cw); lab('La pioche et la défausse', 960, 440);
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  if (hit.size && [...hit].some(k => k.startsWith('Arrow') || k === 'Enter')) state.keyed = true;
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, '#d9c9a3', 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+addEventListener('resize', fit); fit();
+reset();
+if (['0', '1', '2'].includes(params.get('level'))) saved.level = Number(params.get('level'));
+scene = params.get('scene') || 'title';
+startRound();
+if (!params.get('scene') && !saved.seen) { saved.seen = true; save(); scene = 'play'; } // the very first visit opens on a round against Léon the Débutant
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

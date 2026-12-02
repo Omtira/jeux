@@ -299,4 +299,16 @@ window.CATALOGUE = [
     etoilesCle: 'le-huit-americain-stars',
     etoilesMot: ['manche gagnée', 'manches gagnées'],
   },
+  {
+    titre: 'Le Rami',
+    dossier: 'le-rami',
+    image: 'img/le-rami.png',
+    pitch: 'Range tes 13 cartes en suites et en brelans, ouvre à 51 points, complète les combinaisons du feutre et reprends les jokers. Contre Léon, Débutant, Malin ou Expert.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Jeu de cartes', 'Contre l\'ordinateur', 'Rami 51'],
+    ajoute: '2026-12-02',
+    rubrique: 'Salon de cartes',
+    etoilesCle: 'le-rami-stars',
+    etoilesMot: ['manche gagnée', 'manches gagnées'],
+  },
 ];

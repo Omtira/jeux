@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a run of three engraved cards fanned on green felt, the middle one a jester -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#235c41"/>
+  <rect x="7" y="16" width="24" height="34" rx="3" fill="#fbf6ea" stroke="#5a4630" stroke-width="1.2" transform="rotate(-16 19 33)"/>
+  <rect x="33" y="16" width="24" height="34" rx="3" fill="#fbf6ea" stroke="#5a4630" stroke-width="1.2" transform="rotate(16 45 33)"/>
+  <rect x="20" y="10" width="24" height="36" rx="3" fill="#fbf6ea" stroke="#b8862f" stroke-width="1.6"/>
+  <path d="M24 26 Q26 15 32 13 Q30 20 32 26 Q34 20 32 13 Q38 15 40 26 Z" fill="#a8322a" stroke="#2a2320" stroke-width="0.8"/>
+  <circle cx="32" cy="13" r="2" fill="#e8b04a"/><circle cx="24" cy="26" r="2" fill="#e8b04a"/><circle cx="40" cy="26" r="2" fill="#e8b04a"/>
+  <ellipse cx="32" cy="32" rx="5" ry="6" fill="#f6efdf" stroke="#2a2320" stroke-width="1"/>
+  <path d="M29 34 Q32 37 35 34" fill="none" stroke="#2a2320" stroke-width="1"/>
+  <text x="10" y="31" font-family="Georgia, serif" font-weight="700" font-size="8" fill="#a8322a" transform="rotate(-16 19 33)">9</text>
+  <text x="48" y="27" font-family="Georgia, serif" font-weight="700" font-size="8" fill="#a8322a" transform="rotate(16 45 33)">J</text>
+</svg>
