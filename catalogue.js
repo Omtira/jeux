@@ -143,4 +143,16 @@ window.CATALOGUE = [
     etoilesCle: 'la-traversee-stars',
     etoilesMot: ['traversée réussie', 'traversées réussies'],
   },
+  {
+    titre: 'Pixels Cachés',
+    dossier: 'pixels-caches',
+    image: 'img/pixels-caches.png',
+    pitch: 'Suis les chiffres des lignes et des colonnes pour colorier les bonnes cases : un dessin caché apparaît, puis se colore. 15 grilles, du 5×5 au 15×15.',
+    controles: 'Souris, doigt ou clavier · tous âges',
+    tags: ['Casse-tête', 'Picross', 'Tous âges'],
+    ajoute: '2026-12-02',
+    rubrique: 'Casse-têtes',
+    etoilesCle: 'pixels-caches-stars',
+    etoilesMot: ['dessin trouvé', 'dessins trouvés'],
+  },
 ];

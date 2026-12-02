@@ -1,0 +1,524 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les joueurs de tout âge comprennent-ils les indices chiffrés et prennent-ils plaisir à voir le dessin apparaître ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixels Cachés</title>
+<meta name="description" content="Suis les chiffres des lignes et des colonnes pour colorier les bonnes cases : un dessin caché apparaît, puis se colore. 15 grilles, du 5×5 au 15×15.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Pixels Cachés">
+<meta property="og:description" content="Suis les chiffres des lignes et des colonnes pour colorier les bonnes cases : un dessin caché apparaît, puis se colore. 15 grilles, du 5×5 au 15×15.">
+<meta property="og:url" content="https://omtira.github.io/jeux/pixels-caches/">
+<meta property="og:image" content="https://omtira.github.io/jeux/pixels-caches/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Pixels Cachés">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/pixels-caches/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #efe3cc; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="pictures.js"></script>
+<script>
+'use strict';
+// Pixels Cachés: colour the cells the clues ask for, and a hidden picture appears.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Pixels Cachés';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32 (the grids themselves are fixed; nothing in play is random)
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 41;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const X = window.PIXELS, LEVELS = X.LIST, BOOKS = X.BOOKS;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', MUTED = '#7d6347', FILL = '#3a2e28';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.28)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+
+// ---- Input: keys, and pointer events queued for the fixed step -----------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e), right: e.button === 2 }); });
+addEventListener('pointermove', e => { if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('pointerup', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('pointercancel', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: pencil and paper -------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function rustle(dur, vol, freq, q = 1.2) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  fill() { rustle(0.05, 0.22, 3200); },             // a pencil stroke
+  cross() { rustle(0.04, 0.16, 4200); rustle(0.04, 0.12, 3800); },
+  erase() { rustle(0.06, 0.14, 1800); },
+  line() { tone(660, 0.12, 'sine', 0.05); },          // a line matches its clue
+  undo() { rustle(0.08, 0.2, 1400); },
+  hint() { tone(880, 0.35, 'sine', 0.06); tone(1320, 0.4, 'sine', 0.04, 0.08); },
+  win() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.8, 'sine', 0.1, i * 0.12)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved stars -------------------------------------------------------------------------------
+let saved = { niveaux: [] };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('pixels-caches-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('pixels-caches-stars', JSON.stringify(saved)); } catch (e) {} }
+const starsOf = i => saved.niveaux[i] || 0;
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const BOARD = { x: 22, y: 70, w: 744, h: 636 };
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BTN = {
+  gallery: { x: 1108, y: 12, w: 150, h: 46, label: 'Galerie' },
+  pencil: { x: 790, y: 250, w: 228, h: 60, label: 'Crayon' },
+  cross: { x: 1030, y: 250, w: 228, h: 60, label: 'Croix' },
+  undo: { x: 790, y: 324, w: 148, h: 54, label: 'Retour' },
+  restart: { x: 950, y: 324, w: 148, h: 54, label: 'Recommencer' },
+  hint: { x: 1110, y: 324, w: 148, h: 54, label: 'Indice' },
+  next: { x: 808, y: 618, w: 250, h: 54, label: 'Dessin suivant' },
+  again: { x: 1070, y: 618, w: 170, h: 54, label: 'Rejouer' },
+};
+function frames() { return LEVELS.map((P, i) => { const k = LEVELS.slice(0, i).filter(Q => Q.book === P.book).length; return { lvl: i, x: 254 + k * 196, y: 128 + P.book * 192, w: 180, h: 176 }; }); }
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', level: 0, n: 5, cells: [], clues: null, geo: null, tool: 1, cur: { r: 0, c: 0 }, drag: null, history: [], hints: 0, glint: null, phase: 'play', winT: 0, earned: 0, done: { rows: [], cols: [] } };
+}
+const LV = () => LEVELS[state.level];
+const solved = (r, c) => X.filled(LV(), r, c);
+function loadLevel(i) {
+  state.level = i; const P = LV(), n = P.rows.length;
+  state.n = n; state.cells = [...Array(n)].map(() => new Array(n).fill(0)); state.clues = X.cluesOf(P);
+  state.history = []; state.hints = 0; state.glint = null; state.phase = 'play'; state.winT = 0; state.earned = 0; state.drag = null; state.cur = { r: 0, c: 0 };
+  const rc = Math.max(...state.clues.rows.map(c => c.length)), cc = Math.max(...state.clues.cols.map(c => c.length));
+  const cell = Math.floor(Math.min(tune.cell_max, (BOARD.w - 40) / (n + rc * 0.62), (BOARD.h - 40) / (n + cc * 0.62)));
+  const cw = Math.ceil(rc * cell * 0.62) + 8, ch = Math.ceil(cc * cell * 0.62) + 8;
+  const x = BOARD.x + (BOARD.w - cw - n * cell) / 2 + cw, y = BOARD.y + (BOARD.h - ch - n * cell) / 2 + ch;
+  state.geo = { cell, x: Math.round(x), y: Math.round(y), cw, ch };
+  updateDone(true);
+  events.push({ type: 'level', level: i + 1, size: n });
+}
+const snapshot = () => state.cells.map(r => r.slice());
+// Which lines already match their clue (their numbers turn grey).
+function updateDone(quiet) {
+  const n = state.n, C = state.clues, eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const rows = [...Array(n)].map((_, r) => eq(X.clue(state.cells[r].map(v => v === 1)), C.rows[r]));
+  const cols = [...Array(n)].map((_, c) => eq(X.clue(state.cells.map(row => row[c] === 1)), C.cols[c]));
+  if (!quiet) { const newly = rows.some((v, i) => v && !state.done.rows[i]) || cols.some((v, i) => v && !state.done.cols[i]); if (newly) sfx.line(); }
+  state.done = { rows, cols };
+}
+function checkWin() {
+  const n = state.n;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if ((state.cells[r][c] === 1) !== solved(r, c)) return;
+  state.earned = state.hints === 0 ? 3 : state.hints <= tune.stars2_hints ? 2 : 1;
+  if (state.earned > starsOf(state.level)) { saved.niveaux[state.level] = state.earned; save(); }
+  state.score = saved.niveaux.filter(Boolean).length;
+  state.phase = 'won'; state.winT = 0; state.drag = null; sfx.win();
+  events.push({ type: 'win', level: state.level + 1, hints: state.hints, stars: state.earned });
+}
+function changed() { updateDone(false); checkWin(); }
+// Apply the stroke's mode to one cell: 'fill' and 'cross' set it, 'clear' empties it.
+function paint(r, c, mode) {
+  const v = state.cells[r][c], want = mode === 'fill' ? 1 : mode === 'cross' ? 2 : 0;
+  if (v === want) return false;
+  if (mode !== 'clear' && v !== 0) return false; // a stroke never overwrites the other mark
+  state.cells[r][c] = want; return true;
+}
+function startStroke(r, c, crossTool) {
+  const v = state.cells[r][c], tool = crossTool ? 2 : 1;
+  const mode = v === tool ? 'clear' : v === 0 ? (tool === 1 ? 'fill' : 'cross') : 'clear';
+  state.history.push(snapshot()); if (state.history.length > 500) state.history.shift();
+  paint(r, c, mode);
+  mode === 'fill' ? sfx.fill() : mode === 'cross' ? sfx.cross() : sfx.erase();
+  return mode;
+}
+function undo() { if (state.phase !== 'play' || !state.history.length) return; state.cells = state.history.pop(); updateDone(true); sfx.undo(); }
+function restart() { if (state.phase === 'won') { loadLevel(state.level); sfx.tap(); return; } state.history.push(snapshot()); state.cells = state.cells.map(r => r.map(() => 0)); updateDone(true); sfx.undo(); }
+// The hint: first a wrongly coloured cell gets its cross, else a missing cell gets coloured.
+function hint() {
+  if (state.phase !== 'play') return;
+  const n = state.n; let pick = null;
+  for (let r = 0; r < n && !pick; r++) for (let c = 0; c < n; c++) if (state.cells[r][c] === 1 && !solved(r, c)) { pick = { r, c, v: 2 }; break; }
+  for (let r = 0; r < n && !pick; r++) for (let c = 0; c < n; c++) if (state.cells[r][c] !== 1 && solved(r, c)) { pick = { r, c, v: 1 }; break; }
+  if (!pick) return;
+  state.history.push(snapshot()); state.cells[pick.r][pick.c] = pick.v; state.hints++;
+  state.glint = { r: pick.r, c: pick.c, t: tune.glint_time }; sfx.hint(); events.push({ type: 'hint', r: pick.r, c: pick.c });
+  changed();
+}
+function cellAt(x, y) {
+  const g = state.geo, c = Math.floor((x - g.x) / g.cell), r = Math.floor((y - g.y) / g.cell);
+  return r >= 0 && c >= 0 && r < state.n && c < state.n ? { r, c } : null;
+}
+function pointerPlay(ev) {
+  if (ev.kind === 'down') {
+    if (inside(ev, BTN.gallery)) { scene = 'title'; sfx.tap(); return; }
+    if (state.phase === 'won') {
+      if (state.winT > tune.wave_time * 0.6 && inside(ev, BTN.next)) nextLevel();
+      else if (state.winT > tune.wave_time * 0.6 && inside(ev, BTN.again)) { loadLevel(state.level); sfx.tap(); }
+      return;
+    }
+    if (inside(ev, BTN.pencil)) { state.tool = 1; sfx.tap(); return; }
+    if (inside(ev, BTN.cross)) { state.tool = 2; sfx.tap(); return; }
+    if (inside(ev, BTN.undo)) return undo();
+    if (inside(ev, BTN.restart)) return restart();
+    if (inside(ev, BTN.hint)) return hint();
+    const at = cellAt(ev.x, ev.y);
+    if (!at) return;
+    state.cur = at;
+    const mode = startStroke(at.r, at.c, ev.right || state.tool === 2);
+    state.drag = { r0: at.r, c0: at.c, mode, axis: null, last: at };
+    changed();
+  } else if (ev.kind === 'move' && state.drag && state.phase === 'play') {
+    const d = state.drag, at = cellAt(ev.x, ev.y);
+    if (!at || (at.r === d.last.r && at.c === d.last.c)) return;
+    if (tune.lock_drag && !d.axis && (at.r !== d.r0 || at.c !== d.c0)) d.axis = at.r === d.r0 ? 'row' : at.c === d.c0 ? 'col' : Math.abs(at.c - d.c0) >= Math.abs(at.r - d.r0) ? 'row' : 'col';
+    const tgt = !tune.lock_drag ? at : d.axis === 'row' ? { r: d.r0, c: at.c } : { r: at.r, c: d.c0 };
+    // fill every cell between the last one and this one, so a fast drag leaves no gap
+    const dr = Math.sign(tgt.r - d.last.r), dc = Math.sign(tgt.c - d.last.c);
+    let r = d.last.r, c = d.last.c, any = false;
+    while (r !== tgt.r || c !== tgt.c) { if (r !== tgt.r) r += dr; if (c !== tgt.c) c += dc; if (paint(r, c, d.mode)) any = true; }
+    d.last = tgt; state.cur = tgt;
+    if (any) { d.mode === 'fill' ? sfx.fill() : d.mode === 'cross' ? sfx.cross() : sfx.erase(); changed(); }
+  } else if (ev.kind === 'up') state.drag = null;
+}
+function keyStroke(crossTool) {
+  if (state.phase !== 'play') return;
+  const { r, c } = state.cur; startStroke(r, c, crossTool); changed();
+}
+function nextLevel() { if (state.level + 1 >= LEVELS.length) { scene = 'title'; sfx.tap(); return; } loadLevel(state.level + 1); sfx.tap(); }
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) if (ev.kind === 'down') { const f = frames().find(f => inside(ev, f)); if (f) { loadLevel(f.lvl); scene = 'play'; sfx.tap(); } }
+      if (pressed('Enter') || pressed('Space')) { let i = 0; while (i < LEVELS.length - 1 && starsOf(i)) i++; loadLevel(i); scene = 'play'; }
+    },
+    draw() { drawGallery(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      if (state.glint) { state.glint.t -= dt; if (state.glint.t <= 0) state.glint = null; }
+      if (state.phase === 'won') state.winT += dt;
+      for (const ev of pointer.splice(0)) pointerPlay(ev);
+      if (scene !== 'play') return;
+      const n = state.n, cur = state.cur;
+      if (pressed('ArrowLeft')) cur.c = (cur.c + n - 1) % n;
+      if (pressed('ArrowRight')) cur.c = (cur.c + 1) % n;
+      if (pressed('ArrowUp')) cur.r = (cur.r + n - 1) % n;
+      if (pressed('ArrowDown')) cur.r = (cur.r + 1) % n;
+      if (pressed('Space')) keyStroke(false);
+      if (pressed('KeyX')) keyStroke(true);
+      if (pressed('KeyC')) { state.tool = state.tool === 1 ? 2 : 1; sfx.tap(); }
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('KeyH')) hint();
+      if (pressed('Escape')) scene = 'title';
+      if (pressed('Enter') && state.phase === 'won') nextLevel();
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: squared paper on a wooden board ----------------------------------------------------
+function drawTable() {
+  ctx.fillStyle = '#efe3cc'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(176,138,96,0.08)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+function wood(x, y, w, h, r = 18) {
+  ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 18; ctx.shadowOffsetY = 8;
+  rrect(x, y, w, h, r); ctx.fillStyle = '#e3c193'; ctx.fill(); ctx.restore();
+  ctx.save(); rrect(x, y, w, h, r); ctx.clip();
+  for (let px = x, k = 0; px < x + w; px += 70, k++) {
+    ctx.fillStyle = k % 2 ? '#e7c89c' : '#dfbb8b'; ctx.fillRect(px, y, 70, h);
+    ctx.strokeStyle = 'rgba(139,106,69,0.3)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke();
+    ctx.strokeStyle = 'rgba(139,106,69,0.13)'; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let g = 0; g < 3; g++) { const gx = px + 12 + g * 18; ctx.moveTo(gx, y); ctx.bezierCurveTo(gx + 8, y + h * 0.3, gx - 8, y + h * 0.6, gx + 4, y + h); }
+    ctx.stroke();
+  }
+  ctx.restore(); rrect(x, y, w, h, r); ctx.lineWidth = 3; ctx.strokeStyle = '#b08a60'; ctx.stroke();
+}
+// The colour a cell takes in the finished picture (white paper keeps a faint edge).
+const colorOf = (P, r, c) => X.COLORS[P.rows[r][c]] || FILL;
+function inkCell(x, y, s, r, c) { // a pencil-shaded cell, with a little paper grain
+  ctx.fillStyle = FILL; ctx.fillRect(x + 1, y + 1, s - 2, s - 2);
+  ctx.fillStyle = 'rgba(255,240,215,0.07)'; for (let k = 0; k < 3; k++) ctx.fillRect(x + 2 + ((r * 7 + c * 13 + k * 5) % Math.max(1, s - 6)), y + 2 + ((r * 11 + c * 3 + k * 7) % Math.max(1, s - 6)), 2, 1);
+}
+function crossCell(x, y, s) {
+  ctx.strokeStyle = 'rgba(110,90,70,0.75)'; ctx.lineWidth = Math.max(1.5, s * 0.07); ctx.lineCap = 'round';
+  const m = s * 0.28; ctx.beginPath(); ctx.moveTo(x + m, y + m); ctx.lineTo(x + s - m, y + s - m); ctx.moveTo(x + s - m, y + m); ctx.lineTo(x + m, y + s - m); ctx.stroke();
+}
+function drawGrid() {
+  const g = state.geo, n = state.n, s = g.cell, P = LV(), won = state.phase === 'won';
+  // paper strips for the clues, and the squared sheet
+  paperCard(g.x - g.cw - 6, g.y - 6, g.cw + n * s + 12, n * s + 12, 8, '#f6ecd8', 3);
+  paperCard(g.x - 6, g.y - g.ch - 6, n * s + 12, g.ch + n * s + 12, 8, '#f6ecd8', 3);
+  ctx.fillStyle = '#fffaf0'; ctx.fillRect(g.x, g.y, n * s, n * s);
+  // a soft band under the cursor's row and column
+  if (!won) { ctx.fillStyle = 'rgba(217,180,60,0.12)'; ctx.fillRect(g.x - g.cw, g.y + state.cur.r * s, g.cw + n * s, s); ctx.fillRect(g.x + state.cur.c * s, g.y - g.ch, s, g.ch + n * s); }
+  const wave = won ? state.winT / tune.wave_time : 0;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const x = g.x + c * s, y = g.y + r * s, v = state.cells[r][c];
+    if (won && solved(r, c)) {
+      const k = Math.max(0, Math.min(1, wave * 2 - (r + c) / (2 * n) * 1.6)); // the colour runs across in a wave
+      if (k < 1) inkCell(x, y, s, r, c);
+      if (k > 0) { ctx.save(); ctx.globalAlpha = k; ctx.fillStyle = colorOf(P, r, c); ctx.fillRect(x, y, s, s); ctx.restore(); }
+    } else if (v === 1) inkCell(x, y, s, r, c);
+    else if (v === 2 && !won) crossCell(x, y, s);
+  }
+  // grid lines, every fifth one darker
+  if (!won || wave < 0.8) {
+    ctx.save(); if (won) ctx.globalAlpha = 1 - wave / 0.8;
+    for (let i = 0; i <= n; i++) {
+      const thick = i % 5 === 0;
+      ctx.strokeStyle = thick ? 'rgba(110,80,50,0.7)' : 'rgba(139,106,69,0.3)'; ctx.lineWidth = thick ? 2 : 1;
+      ctx.beginPath(); ctx.moveTo(g.x + i * s, g.y); ctx.lineTo(g.x + i * s, g.y + n * s); ctx.moveTo(g.x, g.y + i * s); ctx.lineTo(g.x + n * s, g.y + i * s); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // the clues, in pencil; a satisfied line's clue turns grey
+  const fs = Math.round(Math.min(26, s * 0.5)), step = s * 0.62;
+  state.clues.rows.forEach((cl, r) => cl.slice().reverse().forEach((v, k) => text(String(v), g.x - 10 - k * step - step / 2 + 6, g.y + r * s + s / 2 + 1, fs, state.done.rows[r] ? 'rgba(125,99,71,0.45)' : INK, 'center', 700)));
+  state.clues.cols.forEach((cl, c) => cl.slice().reverse().forEach((v, k) => text(String(v), g.x + c * s + s / 2, g.y - 10 - k * step - step / 2 + 6, fs, state.done.cols[c] ? 'rgba(125,99,71,0.45)' : INK, 'center', 700)));
+  // the keyboard cursor and the hinted cell
+  if (!won) { ctx.save(); ctx.setLineDash([5, 4]); ctx.lineDashOffset = -state.t * 18; ctx.strokeStyle = '#e67700'; ctx.lineWidth = 2.5; ctx.strokeRect(g.x + state.cur.c * s + 2, g.y + state.cur.r * s + 2, s - 4, s - 4); ctx.restore(); }
+  if (state.glint) { const gl = state.glint, k = gl.t / tune.glint_time; ctx.save(); ctx.globalAlpha = k; ctx.strokeStyle = '#fcc419'; ctx.lineWidth = 4; ctx.strokeRect(g.x + gl.c * s - 3, g.y + gl.r * s - 3, s + 6, s + 6); ctx.restore(); }
+  if (won) { // a wooden frame grows around the finished picture
+    const k = Math.min(1, state.winT / (tune.wave_time + 0.4)), b = 9 * k * k;
+    if (b > 0) { ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 10; ctx.shadowOffsetY = 4; ctx.beginPath(); ctx.rect(g.x - b, g.y - b, n * s + 2 * b, n * s + 2 * b); ctx.rect(g.x, g.y, n * s, n * s); ctx.fillStyle = '#a0703f'; ctx.fill('evenodd'); ctx.restore(); }
+  }
+}
+function star(x, y, r, on) {
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.5 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = on ? '#fcc419' : 'rgba(176,138,96,0.25)'; ctx.fill(); ctx.strokeStyle = on ? '#e67700' : 'rgba(139,106,69,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function button(b, fill = PAPER, enabled = true, on = false) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.55;
+  paperCard(b.x, b.y, b.w, b.h, 12, on ? '#fff3bf' : fill, enabled ? 3 : 1); ctx.restore();
+  if (on) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 10); ctx.strokeStyle = '#e67700'; ctx.lineWidth = 3; ctx.stroke(); }
+  return enabled;
+}
+function label(b, enabled = true, dx = 0) { text(b.label, b.x + b.w / 2 + dx, b.y + b.h / 2 + 1, b.label.length > 11 ? 18 : 20, enabled ? INK : MUTED, 'center', 700); }
+function pencilIcon(x, y) { ctx.save(); ctx.translate(x, y); ctx.rotate(-0.7); ctx.fillStyle = '#e2bf4a'; ctx.fillRect(-14, -4, 22, 8); ctx.fillStyle = '#e9c39b'; ctx.beginPath(); ctx.moveTo(8, -4); ctx.lineTo(16, 0); ctx.lineTo(8, 4); ctx.closePath(); ctx.fill(); ctx.fillStyle = FILL; ctx.beginPath(); ctx.moveTo(13, -1.5); ctx.lineTo(16, 0); ctx.lineTo(13, 1.5); ctx.closePath(); ctx.fill(); ctx.fillStyle = '#d58f98'; ctx.fillRect(-18, -4, 4, 8); ctx.restore(); }
+function crossIcon(x, y) { ctx.strokeStyle = 'rgba(110,90,70,0.9)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x - 9, y - 9); ctx.lineTo(x + 9, y + 9); ctx.moveTo(x + 9, y - 9); ctx.lineTo(x - 9, y + 9); ctx.stroke(); }
+function drawPreview(x, y, w) { // the picture so far, small, as it would look from afar
+  const n = state.n, s = w / n;
+  paperCard(x - 6, y - 6, w + 12, w + 12, 6, '#fffaf0', 2);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (state.cells[r][c] === 1) { ctx.fillStyle = FILL; ctx.fillRect(x + c * s, y + r * s, s + 0.5, s + 0.5); }
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  wood(BOARD.x, BOARD.y, BOARD.w, BOARD.h, 18);
+  drawGrid();
+  const P = LV(), won = state.phase === 'won';
+  text(TITLE, 24, 36, 30, INK, 'left', 700, SERIF);
+  button(BTN.gallery); label(BTN.gallery);
+  text(`${state.level + 1} / ${LEVELS.length}`, 1090, 36, 18, MUTED, 'right', 700);
+  // the card: which notebook, which grid; the picture's name stays hidden until it appears
+  paperCard(790, 70, 468, 164, 14, PAPER, 3);
+  text(`Carnet ${BOOKS[P.book]} · grille ${state.n}×${state.n}`, 812, 96, 16, MUTED, 'left', 700);
+  text(won ? P.name : 'Dessin caché', 812, 128, 28, INK, 'left', 700, SERIF);
+  for (let s = 0; s < 3; s++) star(1170 + s * 30, 98, 11, s < starsOf(state.level));
+  text('Colorie autant de cases que les chiffres', 812, 168, 18, INK, 'left', 600);
+  text('l\'indiquent, dans cet ordre.', 812, 194, 18, INK, 'left', 600);
+  drawPreview(1186, 156, 58);
+  // tools
+  button(BTN.pencil, PAPER, !won, state.tool === 1); pencilIcon(BTN.pencil.x + 50, BTN.pencil.y + 30); label(BTN.pencil, !won, 18);
+  button(BTN.cross, PAPER, !won, state.tool === 2); crossIcon(BTN.cross.x + 52, BTN.cross.y + 30); label(BTN.cross, !won, 14);
+  for (const k of ['undo', 'restart', 'hint']) { const en = !won && (k !== 'undo' || state.history.length > 0); button(BTN[k], k === 'hint' ? '#e7f5ff' : PAPER, en); label(BTN[k], en); }
+  if (won) {
+    if (state.winT > tune.wave_time * 0.6) {
+      paperCard(790, 470, 468, 220, 16, '#fff9db', 6);
+      text(`C'est ${P.name.charAt(0).toLowerCase() + P.name.slice(1)} !`, 812, 506, 26, INK, 'left', 700, SERIF);
+      for (let s = 0; s < 3; s++) star(830 + s * 40, 556, 16, s < state.earned);
+      text(state.hints ? `${state.hints} indice${state.hints > 1 ? 's' : ''}` : 'sans indice', 956, 556, 18, MUTED, 'left', 600);
+      button(BTN.next, '#d3f9d8'); label(BTN.next); button(BTN.again); label(BTN.again);
+    }
+  } else {
+    paperCard(790, 398, 468, 290, 14, PAPER, 2);
+    text('Comment jouer', 812, 426, 18, INK, 'left', 700, SERIF);
+    const lines = ['Le chiffre « 3 » : 3 cases coloriées d\'affilée.', '« 2 1 » : 2 cases, au moins un blanc, puis 1.', 'Une croix marque une case qui reste blanche.', 'Glisse pour remplir une ligne d\'un coup.', 'Les chiffres d\'une ligne juste se grisent.', 'Clic droit : croix · Clavier : flèches,', 'Espace colorie, X croix, Z retour, H indice.'];
+    lines.forEach((l, i) => text(l, 812, 460 + i * 31, 16, '#5e4a33', 'left', 600));
+  }
+}
+// A picture drawn small: in colour when found, else a faint squared page with a question mark.
+function miniPicture(P, x, y, w, found) {
+  const n = P.rows.length, s = w / n;
+  ctx.fillStyle = found ? '#fffaf0' : '#efe4cf'; ctx.fillRect(x, y, w, w);
+  if (found) for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { if (P.rows[r][c] !== '.') { ctx.fillStyle = colorOf(P, r, c); ctx.fillRect(x + c * s, y + r * s, s + 0.5, s + 0.5); } }
+  else {
+    ctx.strokeStyle = 'rgba(139,106,69,0.25)'; ctx.lineWidth = 1; ctx.beginPath(); for (let i = 0; i <= n; i++) { ctx.moveTo(x + i * s, y); ctx.lineTo(x + i * s, y + w); ctx.moveTo(x, y + i * s); ctx.lineTo(x + w, y + i * s); } ctx.stroke();
+    text('?', x + w / 2, y + w / 2 + 2, w * 0.45, 'rgba(125,99,71,0.55)', 'center', 700, SERIF);
+  }
+}
+function drawGallery() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text(TITLE, W / 2, 46, 44, INK, 'center', 700, SERIF);
+  text('Suis les chiffres pour faire apparaître chaque dessin caché, et remplis ta galerie.', W / 2, 90, 19, MUTED, 'center', 600);
+  wood(40, 112, 1200, 590, 18);
+  BOOKS.forEach((b, i) => {
+    const y = 128 + i * 192, size = [5, 10, 15][i], done = LEVELS.filter((P, j) => P.book === i && starsOf(j)).length;
+    paperCard(60, y + 28, 172, 120, 10, PAPER, 3);
+    text('Carnet', 80, y + 54, 15, MUTED, 'left', 700);
+    text(b, 80, y + 84, 26, INK, 'left', 700, SERIF);
+    text(`${size}×${size} · ${done} / 5`, 80, y + 118, 15, MUTED, 'left', 700);
+  });
+  for (const f of frames()) {
+    const P = LEVELS[f.lvl], got = starsOf(f.lvl), pw = 110, px = f.x + (f.w - pw) / 2, py = f.y + 12;
+    ctx.save(); ctx.shadowColor = 'rgba(74,52,36,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = 4;
+    ctx.fillStyle = got ? '#a0703f' : '#c9a87c'; ctx.fillRect(px - 10, py - 10, pw + 20, pw + 20); ctx.restore();
+    miniPicture(P, px, py, pw, !!got);
+    text(got ? P.name : `Dessin ${f.lvl + 1}`, f.x + f.w / 2, f.y + 148, 15, INK, 'center', 700, SERIF);
+    for (let k = 0; k < 3; k++) star(f.x + f.w / 2 - 24 + k * 24, f.y + 170, 8, k < got);
+  }
+  text('Choisis un cadre · Entrée : le prochain dessin', W / 2, 711, 14, MUTED, 'center', 600);
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures de Pixels Cachés : les 15 dessins', W / 2, 32, 26, INK, 'center', 700, SERIF);
+  LEVELS.forEach((P, i) => {
+    const x = 40 + (i % 5) * 246, y = 70 + Math.floor(i / 5) * 214;
+    paperCard(x, y, 226, 200, 10, '#fffaf0', 2);
+    miniPicture(P, x + 38, y + 14, 150, true);
+    text(`${i + 1}. ${P.name}`, x + 113, y + 182, 15, INK, 'center', 700, SERIF);
+  });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, MUTED, 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+loadLevel(Math.max(0, Math.min(LEVELS.length - 1, Number(params.get('level') || 1) - 1)));
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

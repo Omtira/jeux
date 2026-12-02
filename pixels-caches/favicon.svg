@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a 5 by 5 heart on squared paper -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#fffaf0" stroke="#9a6a3c" stroke-width="4"/>
+  <g fill="#c4553a">
+    <rect x="18" y="12" width="8" height="8"/><rect x="38" y="12" width="8" height="8"/>
+    <rect x="10" y="20" width="44" height="16"/>
+    <rect x="18" y="36" width="28" height="8"/>
+    <rect x="28" y="44" width="8" height="8"/>
+  </g>
+  <path d="M10 20h44M10 28h44M10 36h44M18 12v40M26 12v40M38 12v40M46 12v40" stroke="#fffaf0" stroke-width="1" opacity="0.5"/>
+</svg>
