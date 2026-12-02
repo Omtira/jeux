@@ -275,4 +275,16 @@ window.CATALOGUE = [
     etoilesCle: 'l-araignee-stars',
     etoilesMot: ['donne gagnée', 'donnes gagnées'],
   },
+  {
+    titre: 'La Pyramide',
+    dossier: 'la-pyramide',
+    image: 'img/la-pyramide.png',
+    pitch: 'Démonte une pyramide de cartes gravées deux par deux : chaque paire qui fait 13 s\'en va, le Roi part seul, et la pioche ne se retourne que trois fois. 284 donnes toutes prouvées gagnables.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Jeu de cartes', 'Calcul', 'Donne du jour'],
+    ajoute: '2026-12-02',
+    rubrique: 'Salon de cartes',
+    etoilesCle: 'la-pyramide-stars',
+    etoilesMot: ['donne gagnée', 'donnes gagnées'],
+  },
 ];
