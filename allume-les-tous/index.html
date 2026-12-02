@@ -1,0 +1,476 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les joueurs de tout âge trouvent-ils plaisir à chercher l'ordre des touches, et la guirlande donne-t-elle envie de continuer ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Allume-les tous</title>
+<meta name="description" content="Chaque lanterne de papier bascule avec ses voisines : trouve les bonnes touches pour toutes les allumer. 15 jardins, avec des lanternes magiques.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Allume-les tous">
+<meta property="og:description" content="Chaque lanterne de papier bascule avec ses voisines : trouve les bonnes touches pour toutes les allumer. 15 jardins, avec des lanternes magiques.">
+<meta property="og:url" content="https://omtira.github.io/jeux/allume-les-tous/">
+<meta property="og:image" content="https://omtira.github.io/jeux/allume-les-tous/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Allume-les tous">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/allume-les-tous/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #efe3cc; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="levels.js"></script>
+<script>
+'use strict';
+// Allume-les tous: each touch toggles a paper lantern and its neighbours; light them all.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Allume-les tous';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32 (the gardens are scrambled by their own seeds in levels.js)
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 43;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const LT = window.LANTERNES, LEVELS = LT.LEVELS, CHAPTERS = LT.CHAPTERS;
+const MIN = LEVELS.map(L => LT.solve(L, LT.startOf(L)).length);
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', MUTED = '#7d6347';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(40,30,50,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: paper and little bells ----------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function rustle(dur, vol, freq) {
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const BELLS = [784, 880, 988, 1175, 1319];
+const sfx = {
+  touch(lit) { rustle(0.06, 0.18, 2400); tone(BELLS[(lit * 2) % BELLS.length], 0.35, 'sine', 0.05); }, // paper rustles, a little bell for each lantern lit
+  undo() { rustle(0.08, 0.2, 1400); },
+  hint() { tone(880, 0.35, 'sine', 0.06); tone(1320, 0.4, 'sine', 0.04, 0.08); },
+  win() { [523, 659, 784, 1046, 1319, 1568].forEach((f, i) => tone(f, 0.9, 'sine', 0.08, i * 0.11)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved stars -------------------------------------------------------------------------------
+let saved = { niveaux: [] };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('allume-les-tous-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('allume-les-tous-stars', JSON.stringify(saved)); } catch (e) {} }
+const starsOf = i => saved.niveaux[i] || 0;
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const GARDEN = { x: 20, y: 70, w: 770, h: 636 };
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BTN = {
+  book: { x: 1108, y: 12, w: 150, h: 46, label: 'Le livre' },
+  undo: { x: 812, y: 452, w: 144, h: 56, label: 'Retour' },
+  restart: { x: 963, y: 452, w: 144, h: 56, label: 'Recommencer' },
+  hint: { x: 1114, y: 452, w: 144, h: 56, label: 'Indice' },
+  next: { x: 830, y: 616, w: 230, h: 54, label: 'Jardin suivant' },
+  again: { x: 1072, y: 616, w: 168, h: 54, label: 'Rejouer' },
+};
+// The book's garland: three ropes, one per chapter, five lanterns each.
+function bookSpots() { return LEVELS.map((L, i) => { const k = LEVELS.slice(0, i).filter(M => M.chapter === L.chapter).length; return { lvl: i, x: 330 + k * 196, y: 176 + L.chapter * 168 + Math.sin(k / 4 * Math.PI) * 22, r: 44 }; }); }
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', level: 0, cells: [], E: [], lit: [], glow: [], touches: 0, history: [], phase: 'play', winT: 0, earned: 0, hover: -1, cur: 0, hintAt: -1, hintT: 0, S: 100, ox: 0, oy: 0 };
+}
+const LV = () => LEVELS[state.level];
+function loadLevel(i) {
+  state.level = i; const L = LV();
+  state.cells = LT.cellsOf(L); state.E = LT.effects(L); state.lit = LT.startOf(L); state.glow = state.lit.map(v => v ? 1 : 0);
+  state.touches = 0; state.history = []; state.phase = 'play'; state.winT = 0; state.earned = 0; state.hover = -1; state.cur = 0; state.hintAt = -1;
+  const rows = L.map.length, cols = Math.max(...L.map.map(r => r.length));
+  const S = Math.min(tune.spacing_max, (GARDEN.w - 80) / cols, (GARDEN.h - 150) / rows);
+  state.S = S; state.ox = GARDEN.x + GARDEN.w / 2 - (cols - 1) * S / 2; state.oy = GARDEN.y + 110 + (GARDEN.h - 150 - rows * S) / 2 + S * 0.35;
+  events.push({ type: 'level', level: i + 1, name: L.name });
+}
+// Where lantern i hangs this frame: its rope sways a little.
+function posOf(i) {
+  const k = state.cells[i], sw = Math.sin(state.t * 1.3 + k.c * 0.7 + k.r * 1.9) * tune.sway * Math.PI / 180;
+  return { x: state.ox + k.c * state.S, y: state.oy + k.r * state.S, sw };
+}
+function touch(i) {
+  if (state.phase !== 'play' || i < 0) return;
+  state.history.push({ lit: state.lit.slice(), touches: state.touches });
+  for (const k of state.E[i]) state.lit[k] = !state.lit[k];
+  state.touches++; state.hintAt = -1;
+  sfx.touch(state.lit.filter(Boolean).length);
+  events.push({ type: 'touch', at: i, lit: state.lit.filter(Boolean).length });
+  if (state.lit.every(Boolean)) {
+    const m = MIN[state.level];
+    state.earned = state.touches <= m ? 3 : state.touches <= m + tune.star2_extra ? 2 : 1;
+    if (state.earned > starsOf(state.level)) { saved.niveaux[state.level] = state.earned; save(); }
+    state.score = saved.niveaux.filter(Boolean).length;
+    state.phase = 'won'; state.winT = 0; sfx.win();
+    events.push({ type: 'win', level: state.level + 1, touches: state.touches, min: m, stars: state.earned });
+  }
+}
+function undo() { if (state.phase !== 'play' || !state.history.length) return; const h = state.history.pop(); state.lit = h.lit; state.touches = h.touches; state.hintAt = -1; sfx.undo(); }
+function restart() { loadLevel(state.level); sfx.tap(); }
+function hint() {
+  if (state.phase !== 'play') return;
+  const sol = LT.solve(LV(), state.lit);
+  if (!sol || !sol.length) return;
+  state.hintAt = sol[0]; state.hintT = tune.hint_time; state.cur = sol[0]; sfx.hint(); events.push({ type: 'hint', at: sol[0] });
+}
+function lanternAt(x, y) {
+  let best = -1, bd = state.S * 0.45;
+  state.cells.forEach((k, i) => { const p = posOf(i), d = Math.hypot(x - p.x, y - (p.y + state.S * 0.05)); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+// Keyboard: move the cursor to the nearest lantern in a direction.
+function moveCur(dr, dc) {
+  const k = state.cells[state.cur]; let best = -1, bs = 1e9;
+  state.cells.forEach((q, i) => {
+    const r = q.r - k.r, c = q.c - k.c, along = dr ? r * dr : c * dc, side = dr ? Math.abs(c) : Math.abs(r);
+    if (along > 0) { const s = along * 10 + side * 11; if (s < bs) { bs = s; best = i; } }
+  });
+  if (best >= 0) state.cur = best;
+}
+function nextLevel() { if (state.level + 1 >= LEVELS.length) { scene = 'title'; sfx.tap(); return; } loadLevel(state.level + 1); sfx.tap(); }
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) if (ev.kind === 'down') { const s = bookSpots().find(s => Math.hypot(ev.x - s.x, ev.y - s.y - 40) < s.r + 10); if (s) { loadLevel(s.lvl); scene = 'play'; sfx.tap(); } }
+      if (pressed('Enter') || pressed('Space')) { let i = 0; while (i < LEVELS.length - 1 && starsOf(i)) i++; loadLevel(i); scene = 'play'; }
+    },
+    draw() { drawBook(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      const k = Math.min(1, dt / Math.max(0.02, tune.glow_time));
+      state.glow = state.glow.map((g, i) => g + ((state.lit[i] ? 1 : 0) - g) * Math.min(1, k * 3));
+      if (state.hintAt >= 0) { state.hintT -= dt; if (state.hintT <= 0) state.hintAt = -1; }
+      if (state.phase === 'won') state.winT += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind === 'move') { state.hover = state.phase === 'play' ? lanternAt(ev.x, ev.y) : -1; continue; }
+        if (inside(ev, BTN.book)) { scene = 'title'; sfx.tap(); continue; }
+        if (state.phase === 'won') {
+          if (state.winT > tune.win_time && inside(ev, BTN.next)) nextLevel();
+          else if (state.winT > tune.win_time && inside(ev, BTN.again)) restart();
+          continue;
+        }
+        if (inside(ev, BTN.undo)) undo();
+        else if (inside(ev, BTN.restart)) restart();
+        else if (inside(ev, BTN.hint)) hint();
+        else { const i = lanternAt(ev.x, ev.y); if (i >= 0) { state.cur = i; touch(i); } }
+      }
+      if (scene !== 'play') return;
+      if (pressed('ArrowLeft')) moveCur(0, -1);
+      if (pressed('ArrowRight')) moveCur(0, 1);
+      if (pressed('ArrowUp')) moveCur(-1, 0);
+      if (pressed('ArrowDown')) moveCur(1, 0);
+      if (pressed('Space')) touch(state.cur);
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('KeyR')) restart();
+      if (pressed('KeyH')) hint();
+      if (pressed('Escape')) scene = 'title';
+      if (pressed('Enter') && state.phase === 'won' && state.winT > tune.win_time) nextLevel();
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: a garden at dusk, cut from paper ------------------------------------------------------
+function drawTable() {
+  ctx.fillStyle = '#efe3cc'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(176,138,96,0.08)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+function paperShape(fill, build, lift = 3) {
+  ctx.save(); ctx.shadowColor = 'rgba(20,15,30,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 6; ctx.shadowOffsetY = lift;
+  ctx.beginPath(); build(); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+}
+function drawDusk(x, y, w, h, light = 0) {
+  ctx.save(); rrect(x, y, w, h, 18); ctx.clip();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, light ? '#4b4f86' : '#2f3466'); g.addColorStop(0.55, light ? '#7a6a9c' : '#56497a'); g.addColorStop(1, light ? '#c08a7c' : '#8a6274');
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  if (light) { ctx.fillStyle = `rgba(255,200,120,${0.18 * light})`; ctx.fillRect(x, y, w, h); }
+  // paper stars and a cut-out moon
+  ctx.fillStyle = 'rgba(255,246,220,0.75)'; for (let i = 0; i < 26; i++) { const sx = x + (i * 173) % w, sy = y + 12 + (i * 97) % (h * 0.45), tw = 1.2 + Math.sin(state.t * 2 + i) * 0.6; ctx.fillRect(sx, sy, tw + 1, tw + 1); }
+  paperShape('#f6ecd0', () => { ctx.arc(x + w - 46, y + 40, 22, 0, Math.PI * 2); }, 2);
+  ctx.fillStyle = light ? '#4b4f86' : '#2f3466'; ctx.beginPath(); ctx.arc(x + w - 36, y + 34, 19, 0, Math.PI * 2); ctx.fill();
+  // bushes and hills along the bottom, in layers of dark paper
+  paperShape('#3c3556', () => { ctx.moveTo(x, y + h - 90); for (let k = 0; k <= 8; k++) ctx.quadraticCurveTo(x + k * w / 8 - w / 16, y + h - 130 + (k % 2) * 30, x + k * w / 8, y + h - 92 + (k % 3) * 8); ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); }, 2);
+  paperShape('#2a2540', () => { ctx.moveTo(x, y + h - 40); for (let k = 0; k <= 12; k++) ctx.quadraticCurveTo(x + k * w / 12 - w / 24, y + h - 78 + (k % 2) * 22, x + k * w / 12, y + h - 44); ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); }, 2);
+  ctx.restore();
+}
+// A paper lantern: round (cross), diamond (diagonal) or star (alone). glow 0..1 is how lit it is.
+function lantern(x, y, s, kind, glow, sw = 0, ring = 0) {
+  ctx.save(); ctx.translate(x, y - s * 0.62); ctx.rotate(sw); ctx.translate(0, s * 0.62);
+  if (glow > 0.02 && !CHEAP) { const g = ctx.createRadialGradient(0, 0, s * 0.1, 0, 0, s * 0.95); g.addColorStop(0, `rgba(255,190,90,${0.45 * glow})`); g.addColorStop(1, 'rgba(255,190,90,0)'); ctx.fillStyle = g; ctx.fillRect(-s, -s, 2 * s, 2 * s); }
+  ctx.strokeStyle = 'rgba(240,225,200,0.6)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -s * 0.62); ctx.lineTo(0, -s * 0.44); ctx.stroke(); // string
+  const body = () => {
+    ctx.beginPath();
+    if (kind === 'cross') ctx.ellipse(0, 0, s * 0.33, s * 0.38, 0, 0, Math.PI * 2);
+    else if (kind === 'diag') { ctx.moveTo(0, -s * 0.42); ctx.lineTo(s * 0.34, 0); ctx.lineTo(0, s * 0.42); ctx.lineTo(-s * 0.34, 0); ctx.closePath(); }
+    else { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? s * 0.18 : s * 0.4; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr + s * 0.03); } ctx.closePath(); }
+  };
+  const off = ['#efe6d4', '#cfc2a8'], on = ['#fff3c4', '#f0a040'];
+  const mix = (a, b, k) => { const A = [1, 3, 5].map(i => parseInt(a.slice(i, i + 2), 16)), B = [1, 3, 5].map(i => parseInt(b.slice(i, i + 2), 16)); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * k)).join(',')})`; };
+  const g = ctx.createRadialGradient(0, -s * 0.05, s * 0.04, 0, 0, s * 0.42);
+  g.addColorStop(0, mix(off[0], on[0], glow)); g.addColorStop(1, mix(off[1], on[1], glow));
+  ctx.save(); ctx.shadowColor = 'rgba(20,15,30,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 6; ctx.shadowOffsetY = 3; body(); ctx.fillStyle = g; ctx.fill(); ctx.restore();
+  body(); ctx.strokeStyle = glow > 0.5 ? 'rgba(170,90,30,0.7)' : 'rgba(110,90,70,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+  // paper ribs
+  ctx.save(); body(); ctx.clip(); ctx.strokeStyle = glow > 0.5 ? 'rgba(200,110,40,0.35)' : 'rgba(120,100,80,0.25)'; ctx.lineWidth = 1.2;
+  for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.ellipse(0, 0, Math.abs(k) * s * 0.08 + 0.5, s * 0.45, 0, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+  // wooden caps and a tassel
+  ctx.fillStyle = '#6b4a2e'; rrect(-s * 0.13, -s * 0.47, s * 0.26, s * 0.07, 2); ctx.fill(); rrect(-s * 0.11, s * 0.39, s * 0.22, s * 0.06, 2); ctx.fill();
+  ctx.strokeStyle = '#c4553a'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(0, s * 0.45); ctx.lineTo(0, s * 0.52); for (const dx of [-2.5, 0, 2.5]) { ctx.moveTo(0, s * 0.52); ctx.lineTo(dx, s * 0.62); } ctx.stroke(); // a little fringed tassel
+  if (ring) { ctx.save(); ctx.globalAlpha = ring; ctx.setLineDash([5, 4]); ctx.lineDashOffset = -state.t * 20; ctx.strokeStyle = '#ffd43b'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(0, 0, s * 0.5, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  ctx.restore();
+}
+function star(x, y, r, on) {
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.5 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = on ? '#fcc419' : 'rgba(176,138,96,0.25)'; ctx.fill(); ctx.strokeStyle = on ? '#e67700' : 'rgba(139,106,69,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function button(b, fill = PAPER, enabled = true) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.55;
+  paperCard(b.x, b.y, b.w, b.h, 12, fill, enabled ? 3 : 1); ctx.restore();
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 11 ? 18 : 20, enabled ? INK : MUTED, 'center', 700);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  const L = LV(), won = state.phase === 'won', light = won ? Math.min(1, state.winT / 0.8) : 0;
+  drawDusk(GARDEN.x, GARDEN.y, GARDEN.w, GARDEN.h, light);
+  // the ropes: one per row of lanterns
+  const S = state.S, rows = L.map.length;
+  ctx.strokeStyle = 'rgba(240,225,200,0.55)'; ctx.lineWidth = 2;
+  for (let r = 0; r < rows; r++) {
+    const cs = state.cells.filter(k => k.r === r); if (!cs.length) continue;
+    const x0 = state.ox + Math.min(...cs.map(k => k.c)) * S - S * 0.5, x1 = state.ox + Math.max(...cs.map(k => k.c)) * S + S * 0.5, y = state.oy + r * S - S * 0.62;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.quadraticCurveTo((x0 + x1) / 2, y + 10, x1, y); ctx.stroke();
+  }
+  // which lanterns a touch would toggle (under the mouse or the keyboard cursor)
+  const aim = state.hover >= 0 ? state.hover : state.cur, preview = won ? [] : state.E[aim] || [];
+  state.cells.forEach((k, i) => {
+    const p = posOf(i), pulse = won ? 1 + 0.08 * Math.sin(state.winT * 6 + i) : 1;
+    const ring = state.hintAt === i ? 0.6 + 0.4 * Math.sin(state.t * 10) : (!won && preview.includes(i)) ? (i === aim ? 0.95 : 0.45) : 0;
+    lantern(p.x, p.y, S * 0.82 * pulse, k.kind, Math.min(1, state.glow[i] + light * 0.3), p.sw, ring);
+  });
+  if (state.hintAt >= 0) { // the hint: a paper arrow bobbing over the lantern to touch
+    const p = posOf(state.hintAt), y = p.y - S * 0.95 + Math.sin(state.t * 6) * 5;
+    ctx.save(); ctx.shadowColor = 'rgba(20,15,30,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 5; ctx.shadowOffsetY = 2;
+    ctx.fillStyle = '#ffd43b'; ctx.beginPath(); ctx.moveTo(p.x - 9, y - 22); ctx.lineTo(p.x + 9, y - 22); ctx.lineTo(p.x + 9, y - 8); ctx.lineTo(p.x + 17, y - 8); ctx.lineTo(p.x, y + 8); ctx.lineTo(p.x - 17, y - 8); ctx.lineTo(p.x - 9, y - 8); ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.strokeStyle = '#b07a10'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  if (won) { // fireflies of paper rise over the lit garden
+    for (let i = 0; i < 26; i++) { const x = GARDEN.x + 30 + (i * 151) % (GARDEN.w - 60), y = GARDEN.y + GARDEN.h - ((state.winT * 50 + i * 47) % (GARDEN.h - 40)); ctx.fillStyle = `rgba(255,220,130,${0.5 + 0.4 * Math.sin(state.winT * 5 + i)})`; ctx.beginPath(); ctx.ellipse(x + Math.sin(state.winT * 2 + i) * 12, y, 3, 2.4, 0, 0, Math.PI * 2); ctx.fill(); }
+  }
+  // header
+  text(TITLE, 24, 36, 30, INK, 'left', 700, SERIF);
+  button(BTN.book);
+  text(`${state.level + 1} / ${LEVELS.length}`, 1090, 36, 18, MUTED, 'right', 700);
+  // the card
+  paperCard(812, 70, 446, 150, 14, PAPER, 3);
+  text(CHAPTERS[L.chapter], 834, 96, 16, MUTED, 'left', 700);
+  text(L.name, 834, 128, 27, INK, 'left', 700, SERIF);
+  for (let s = 0; s < 3; s++) star(1170 + s * 30, 98, 11, s < starsOf(state.level));
+  text(won ? 'Tout le jardin est allumé !' : 'Allume toutes les lanternes.', 834, 168, 18, INK, 'left', 600);
+  text(`Touches : ${state.touches} · objectif ${MIN[state.level]}`, 834, 198, 17, MUTED, 'left', 700);
+  text(`${state.lit.filter(Boolean).length} / ${state.lit.length} allumées`, 1236, 198, 17, MUTED, 'right', 700);
+  // the legend: what each lantern toggles
+  paperCard(812, 234, 446, 204, 14, PAPER, 2);
+  text('Une lanterne touchée bascule :', 834, 258, 17, INK, 'left', 700);
+  const kinds = [...new Set(state.cells.map(k => k.kind))];
+  const LEG = { cross: 'ronde : elle et ses 4 voisines en croix', diag: 'losange : elle et ses voisines en diagonale', solo: 'étoile : elle seule' };
+  ['cross', 'diag', 'solo'].forEach((k, j) => { const here = kinds.includes(k); ctx.save(); if (!here) ctx.globalAlpha = 0.6; lantern(856, 306 + j * 50, 40, k, 0.85); text(LEG[k], 886, 304 + j * 50, 16, INK, 'left', 600); ctx.restore(); });
+  button(BTN.undo, PAPER, !won && state.history.length > 0); button(BTN.restart, PAPER, true); button(BTN.hint, '#e7f5ff', !won);
+  if (won && state.winT > tune.win_time) {
+    paperCard(812, 522, 446, 186, 16, '#fff9db', 6);
+    text('Le jardin s\'illumine !', 834, 554, 25, INK, 'left', 700, SERIF);
+    for (let s = 0; s < 3; s++) star(850 + s * 40, 594, 16, s < state.earned);
+    text(`${state.touches} touches · objectif ${MIN[state.level]}`, 976, 594, 17, MUTED, 'left', 600);
+    button(BTN.next, '#d3f9d8'); button(BTN.again);
+  } else if (!won) {
+    text('Survole ou choisis une lanterne : ses voisines', 812, 540, 16, MUTED, 'left', 600);
+    text('qui basculeront sont entourées.', 812, 564, 16, MUTED, 'left', 600);
+    text('Clavier : flèches · Espace touche · Z retour · H indice', 812, 600, 16, MUTED, 'left', 600);
+  }
+}
+function drawBook() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text(TITLE, W / 2, 46, 44, INK, 'center', 700, SERIF);
+  text('La guirlande : chaque jardin allumé allume sa lanterne.', W / 2, 88, 19, MUTED, 'center', 600);
+  drawDusk(40, 112, 1200, 590, 0);
+  const spots = bookSpots();
+  CHAPTERS.forEach((c, i) => {
+    const row = spots.filter(s => LEVELS[s.lvl].chapter === i), y0 = row[0].y;
+    paperCard(62, y0 - 8, 176, 92, 10, PAPER, 3);
+    text(`Chapitre ${i + 1}`, 80, y0 + 14, 14, MUTED, 'left', 700);
+    if (c.length > 16) { const cut = c.lastIndexOf(' '); text(c.slice(0, cut), 80, y0 + 34, 17, INK, 'left', 700, SERIF); text(c.slice(cut + 1), 80, y0 + 52, 17, INK, 'left', 700, SERIF); } // two lines for a long name
+    else text(c, 80, y0 + 42, c.length > 12 ? 17 : 22, INK, 'left', 700, SERIF);
+    text(`${row.filter(s => starsOf(s.lvl)).length} / 5`, 80, y0 + 68, 14, MUTED, 'left', 700);
+    ctx.strokeStyle = 'rgba(240,225,200,0.55)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(250, y0 - 30);
+    row.forEach(s => ctx.lineTo(s.x, s.y - 30)); ctx.lineTo(1230, y0 - 30); ctx.stroke();
+  });
+  for (const s of spots) {
+    const got = starsOf(s.lvl), L = LEVELS[s.lvl], kind = L.map.join('').includes('x') ? 'diag' : L.map.join('').includes('*') ? 'solo' : 'cross';
+    lantern(s.x, s.y + 36, 80, kind, got ? 1 : 0, Math.sin(state.t * 1.2 + s.lvl) * 0.04);
+    text(`${s.lvl + 1}. ${L.name}`, s.x, s.y + 96, 14, '#fbf3e4', 'center', 700, SERIF);
+    for (let k = 0; k < 3; k++) star(s.x - 22 + k * 22, s.y + 116, 7, k < got);
+  }
+  text('Choisis une lanterne · Entrée : le prochain jardin', W / 2, 711, 14, MUTED, 'center', 600);
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  drawDusk(40, 40, 1200, 640, 0);
+  text('Figures d\'Allume-les tous', W / 2, 90, 34, '#fbf3e4', 'center', 700, SERIF);
+  const kinds = [['cross', 'Lanterne ronde (la croix)'], ['diag', 'Lanterne losange (la diagonale)'], ['solo', 'Lanterne étoile (elle seule)']];
+  kinds.forEach(([k, name], j) => {
+    const x = 260 + j * 380;
+    lantern(x - 70, 300, 150, k, 0, 0); lantern(x + 70, 300, 150, k, 1, 0);
+    text(name, x, 420, 18, '#fbf3e4', 'center', 700, SERIF);
+    text('éteinte · allumée', x, 446, 15, '#e6d8c0', 'center', 600);
+  });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, MUTED, 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+loadLevel(Math.max(0, Math.min(LEVELS.length - 1, Number(params.get('level') || 1) - 1)));
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

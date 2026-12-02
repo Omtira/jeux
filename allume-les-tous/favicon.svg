@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a lit paper lantern against a dusk sky -->
+  <defs><radialGradient id="g" cx="0.5" cy="0.45" r="0.6"><stop offset="0" stop-color="#fff3c4"/><stop offset="1" stop-color="#f0a040"/></radialGradient></defs>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#3a3a70" stroke="#9a6a3c" stroke-width="4"/>
+  <path d="M32 6 V15" stroke="#efe1c8" stroke-width="2"/>
+  <rect x="25" y="14" width="14" height="4" rx="1.5" fill="#6b4a2e"/>
+  <ellipse cx="32" cy="33" rx="15" ry="16" fill="url(#g)" stroke="#a85a1e" stroke-width="1.5"/>
+  <path d="M32 17 V49 M25 18.5 Q20 33 25 47.5 M39 18.5 Q44 33 39 47.5" stroke="#c87830" stroke-width="1.2" fill="none" opacity="0.6"/>
+  <rect x="26" y="48" width="12" height="4" rx="1.5" fill="#6b4a2e"/>
+  <path d="M32 52 V58" stroke="#c4553a" stroke-width="2"/>
+</svg>

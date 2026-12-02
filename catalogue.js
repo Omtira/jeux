@@ -155,4 +155,16 @@ window.CATALOGUE = [
     etoilesCle: 'pixels-caches-stars',
     etoilesMot: ['dessin trouvé', 'dessins trouvés'],
   },
+  {
+    titre: 'Allume-les tous',
+    dossier: 'allume-les-tous',
+    image: 'img/allume-les-tous.png',
+    pitch: 'Chaque lanterne de papier bascule avec ses voisines : trouve les bonnes touches pour toutes les allumer. 15 jardins, avec des lanternes magiques.',
+    controles: 'Souris, doigt ou clavier · tous âges',
+    tags: ['Casse-tête', 'Logique', 'Tous âges'],
+    ajoute: '2026-12-02',
+    rubrique: 'Casse-têtes',
+    etoilesCle: 'allume-les-tous-stars',
+    etoilesMot: ['jardin allumé', 'jardins allumés'],
+  },
 ];
