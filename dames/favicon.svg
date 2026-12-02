@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a corner of the marquetry board, a limestone king on a slate man -->
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="#5b3a22"/>
+  <g fill="#e8c99a"><rect x="8" y="8" width="12" height="12"/><rect x="32" y="8" width="12" height="12"/><rect x="20" y="20" width="12" height="12"/><rect x="44" y="20" width="12" height="12"/><rect x="8" y="32" width="12" height="12"/><rect x="32" y="32" width="12" height="12"/><rect x="20" y="44" width="12" height="12"/><rect x="44" y="44" width="12" height="12"/></g>
+  <g fill="#6b4426"><rect x="20" y="8" width="12" height="12"/><rect x="44" y="8" width="12" height="12"/><rect x="8" y="20" width="12" height="12"/><rect x="32" y="20" width="12" height="12"/><rect x="20" y="32" width="12" height="12"/><rect x="44" y="32" width="12" height="12"/><rect x="8" y="44" width="12" height="12"/><rect x="32" y="44" width="12" height="12"/></g>
+  <ellipse cx="38" cy="29" rx="9" ry="7" fill="#4b525d" stroke="#15181c" stroke-width="1.2"/>
+  <ellipse cx="26" cy="42" rx="10" ry="8" fill="#a8997a"/><ellipse cx="26" cy="39" rx="10" ry="8" fill="#efe6d2" stroke="#8c7d60" stroke-width="1.2"/>
+  <path d="M20 41 L21 36 L24 39 L26 35 L28 39 L31 36 L32 41 Z" fill="#c9a24a" stroke="#7a5a1e" stroke-width="0.8"/>
+</svg>

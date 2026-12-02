@@ -215,4 +215,16 @@ window.CATALOGUE = [
     etoilesCle: 'awale-stars',
     etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
   },
+  {
+    titre: 'Les Dames',
+    dossier: 'dames',
+    image: 'img/dames.png',
+    pitch: 'Le jeu de dames international sur 100 cases : la prise est obligatoire, la plus longue rafle aussi, et la dame vole sur toute la diagonale. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · dès 7 ans',
+    tags: ['Jeu de plateau', 'Paris', 'À deux'],
+    ajoute: '2026-12-02',
+    rubrique: 'Jeux du Monde',
+    etoilesCle: 'dames-stars',
+    etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
+  },
 ];

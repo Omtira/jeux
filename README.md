@@ -1,6 +1,6 @@
 # Jeux
 
-18 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges et 4 jeux de plateau du monde, à deux ou contre l'ordinateur.
+19 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges et 5 jeux de plateau du monde, à deux ou contre l'ordinateur.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -49,6 +49,7 @@ Des jeux de plateau traditionnels venus de différents pays, à jouer à deux su
 | <img src="img/morpion-geant.png" width="160" alt=""> | [Le Morpion géant](https://omtira.github.io/jeux/morpion-geant/) | Neuf morpions dans un grand : la case où tu joues envoie l'autre dans le petit morpion à la même place. Gagnes-en trois en ligne. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
 | <img src="img/moulin.png" width="160" alt=""> | [Le Moulin](https://omtira.github.io/jeux/moulin/) | L'un des plus vieux jeux du monde : pose tes 9 pierres, fais-les glisser, aligne-en trois pour former un moulin et prendre une pierre à l'autre. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
 | <img src="img/awale.png" width="160" alt=""> | [L'Awalé](https://omtira.github.io/jeux/awale/) | Le grand jeu de semis d'Afrique de l'Ouest : sème tes graines une à une autour des 12 trous, et quand ta dernière graine fait 2 ou 3 chez l'autre, ramasse-les. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
+| <img src="img/dames.png" width="160" alt=""> | [Les Dames](https://omtira.github.io/jeux/dames/) | Le jeu de dames international sur 100 cases : la prise est obligatoire, la plus longue rafle aussi, et la dame vole sur toute la diagonale. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
 
 ## Bon à savoir
 
