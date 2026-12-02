@@ -1,0 +1,599 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les familles comprennent-elles le jeu grâce à la partie d'essai, et ont-elles envie de rejouer contre l'ordinateur ou entre elles ? -->
+<!-- Date: 2026-12-02 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La Pipopipette</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #e9dcc4; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #4a3424;
+    background: #fbf3e4; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #d9c3a0;
+  }
+  #back:hover { background: #fff8ea; }
+  #back:focus-visible { outline: 3px solid #e8590c; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="rules.js"></script>
+<script>
+'use strict';
+// La Pipopipette: lay sticks between copper nails; close a square to win its stone and play again.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'La Pipopipette';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed;
+function rng() { // mulberry32: the computer's choices between equally good moves
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+let fxSeed = 47;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const R = window.PIPO;
+const SIZES = [3, 5, 7];
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0];
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0];
+}
+addEventListener('resize', fit); fit();
+const INK = '#4a3424', PAPER = '#fbf3e4', MUTED = '#7d6347';
+const PLAYERS = [
+  { name: 'Ambre', stick: '#d9933a', light: '#f7cf7d', dark: '#a85a1e' },
+  { name: 'Jade', stick: '#4f9a7a', light: '#a8dcc0', dark: '#2a6a50' },
+];
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 8; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(139,106,69,0.45)'; ctx.stroke();
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: wood and stone ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function knock(freq, vol) { // a short wooden knock: a filtered burst
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * 0.06), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.exp(-i / (n * 0.15));
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 4; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  stick() { knock(900, 0.5); tone(260, 0.06, 'triangle', 0.05); },
+  stone() { knock(2200, 0.35); tone(1046, 0.18, 'sine', 0.06, 0.02); tone(1568, 0.22, 'sine', 0.04, 0.06); }, // a polished stone clicks into place
+  no() { tone(196, 0.14, 'sine', 0.08); },
+  undo() { knock(600, 0.3); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.09, i * 0.12)); },
+  lose() { [523, 466, 392].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, i * 0.16)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+// ---- Saved progress ----------------------------------------------------------------------------
+// niveaux[level * 3 + size]: 1 when the computer has been beaten at that level on that board.
+let saved = { niveaux: [], tuto: false, france: false };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('pipopipette-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('pipopipette-stars', JSON.stringify(saved)); } catch (e) {} }
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const BOARD = { x: 24, y: 70, w: 750, h: 636 };
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const MENU = {
+  two: { x: 724, y: 182, w: 250, h: 56, label: 'À deux' }, cpu: { x: 986, y: 182, w: 250, h: 56, label: 'Contre l\'ordinateur' },
+  lv: [0, 1, 2].map(i => ({ x: 724 + i * 175, y: 296, w: 162, h: 52, label: R.LEVELS[i] })),
+  sz: [0, 1, 2].map(i => ({ x: 724 + i * 175, y: 404, w: 162, h: 52, label: `${SIZES[i]} × ${SIZES[i]}` })),
+  play: { x: 724, y: 482, w: 512, h: 64, label: 'Jouer' },
+  tuto: { x: 724, y: 560, w: 250, h: 50, label: 'Partie d\'essai' }, rules: { x: 986, y: 560, w: 250, h: 50, label: 'Les règles' },
+};
+const BTN = {
+  undo: { x: 812, y: 404, w: 212, h: 54, label: 'Retour' }, again: { x: 1036, y: 404, w: 212, h: 54, label: 'Nouvelle partie' },
+  rules: { x: 812, y: 468, w: 212, h: 54, label: 'Les règles' }, menu: { x: 1036, y: 468, w: 212, h: 54, label: 'Menu' },
+  close: { x: 540, y: 600, w: 200, h: 54, label: 'J\'ai compris' },
+  endAgain: { x: 836, y: 616, w: 200, h: 54, label: 'Revanche' }, endMenu: { x: 1048, y: 616, w: 180, h: 54, label: 'Menu' },
+  tutoDone: { x: 300, y: 560, w: 260, h: 56, label: 'Aller au menu' },
+};
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state, setup = { cpu: true, level: 0, size: 1 };
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, gained: '', g: null, cpu: true, level: 0, size: 1, history: [], anim: {}, stones: {}, aiT: 0, phase: 'play', endT: 0, hover: -1, cur: 0, showRules: false, tuto: null, geo: null };
+}
+function geometry(Wb, Hb) {
+  const cell = Math.min(tune.cell_max, (BOARD.w - 120) / Wb, (BOARD.h - 120) / Hb);
+  return { cell, x: BOARD.x + BOARD.w / 2 - Wb * cell / 2, y: BOARD.y + BOARD.h / 2 - Hb * cell / 2 };
+}
+function startGame(cpu, level, size) {
+  const n = SIZES[size];
+  state.g = R.newGame(n, n); state.cpu = cpu; state.level = level; state.size = size;
+  state.history = []; state.anim = {}; state.stones = {}; state.aiT = 0; state.phase = 'play'; state.endT = 0; state.hover = -1; state.cur = 0; state.showRules = false; state.tuto = null;
+  state.geo = geometry(n, n);
+  seed = (Number(params.get('seed')) || CONFIG.seed) * 977 + level * 31 + size;
+  events.push({ type: 'start', cpu, level: R.LEVELS[level], size: n });
+}
+// The guided first game: a 2 by 2 board with two sticks already laid; a paper hand shows each move.
+const TUTO = [
+  { who: 0, edge: 5, say: 'Pose un bâton entre deux clous : touche là où la main montre.' },
+  { who: 1, edge: 2, say: 'L\'ordinateur pose son bâton…' },
+  { who: 0, edge: 7, say: 'Ce carré a 3 côtés : pose le 4e pour le fermer !' },
+  { who: 0, edge: 11, say: 'Tu as fermé un carré : il est à toi, et tu rejoues !' },
+];
+function startTuto() {
+  startGame(true, 0, 0);
+  state.g = R.newGame(2, 2); state.geo = geometry(2, 2);
+  for (const e of [0, 6]) state.g.drawn[e] = 2; // two sticks laid before the game, in plain wood
+  state.tuto = { step: 0, done: false, t: 0 };
+  events.push({ type: 'tutorial' });
+}
+const humanTurn = () => !state.cpu || state.g.turn === 0;
+function playEdge(e, byHuman) {
+  const g = state.g;
+  if (g.drawn[e] >= 0 || state.phase !== 'play') return false;
+  if (byHuman) { state.history.push({ g: R.clone(g), stones: Object.assign({}, state.stones) }); if (state.history.length > 300) state.history.shift(); }
+  const who = g.turn, closed = R.play(g, e);
+  state.anim[e] = 0; sfx.stick();
+  for (const b of closed) state.stones[b] = { t: -0.08, who };
+  if (closed.length) setTimeout(() => {}, 0), sfx.stone();
+  events.push({ type: 'move', who, edge: e, closed: closed.length, score: g.score.slice() });
+  if (R.over(g)) endGame();
+  return true;
+}
+function endGame() {
+  const g = state.g, s = g.score, winner = s[0] > s[1] ? 0 : s[1] > s[0] ? 1 : -1;
+  state.phase = 'over'; state.endT = 0; state.winner = winner;
+  if (!state.tuto) {
+    saved.france = true;
+    if (state.cpu && winner === 0) { saved.niveaux[state.level * 3 + state.size] = 1; }
+    save(); state.score = saved.niveaux.filter(Boolean).length;
+  }
+  (winner === 0 || !state.cpu) ? sfx.win() : sfx.lose();
+  events.push({ type: 'end', score: s.slice(), winner });
+}
+function undo() {
+  if (!state.history.length || state.tuto) { sfx.no(); return; }
+  const h = state.history.pop(); state.g = h.g; state.stones = h.stones; state.anim = {}; state.phase = 'play'; state.aiT = 0; sfx.undo();
+}
+// Which edge is under a point: the nearest edge middle, within a fraction of a cell.
+function edgeAt(x, y) {
+  const { cell, x: ox, y: oy } = state.geo, g = state.g; let best = -1, bd = cell * tune.hit_radius;
+  g.B.edges.forEach((ed, e) => { const [mx, my] = mid(ed, cell, ox, oy), d = Math.hypot(x - mx, y - my); if (d < bd) { bd = d; best = e; } });
+  return best;
+}
+const mid = (ed, cell, ox, oy) => ed.kind === 'h' ? [ox + (ed.c + 0.5) * cell, oy + ed.r * cell] : [ox + ed.c * cell, oy + (ed.r + 0.5) * cell];
+function moveCur(dx, dy) { // keyboard: the nearest edge in that direction
+  const { cell, x: ox, y: oy } = state.geo, E = state.g.B.edges, [cx, cy] = mid(E[state.cur], cell, ox, oy); let best = -1, bs = 1e9;
+  E.forEach((ed, e) => { const [x, y] = mid(ed, cell, ox, oy), along = (x - cx) * dx + (y - cy) * dy, side = Math.abs((x - cx) * dy) + Math.abs((y - cy) * dx); if (along > 1) { const s = along + side * 1.6; if (s < bs) { bs = s; best = e; } } });
+  if (best >= 0) state.cur = best;
+}
+function humanPlay(e) {
+  if (state.tuto) {
+    const step = TUTO[state.tuto.step];
+    if (!step || step.who !== 0 || e !== step.edge) { sfx.no(); state.tuto.nudge = 0.4; return; }
+    playEdge(e, false); state.tuto.step++; state.tuto.t = 0;
+    if (state.tuto.step >= TUTO.length) { state.tuto.done = true; state.phase = 'tutodone'; saved.tuto = true; save(); }
+    return;
+  }
+  if (!humanTurn()) return;
+  if (!playEdge(e, true)) sfx.no();
+}
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (inside(ev, MENU.two)) { setup.cpu = false; sfx.tap(); }
+        else if (inside(ev, MENU.cpu)) { setup.cpu = true; sfx.tap(); }
+        else if (inside(ev, MENU.play)) { startGame(setup.cpu, setup.level, setup.size); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.tuto)) { startTuto(); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.rules)) { state.showRules = true; sfx.tap(); }
+        else { MENU.lv.forEach((b, i) => { if (setup.cpu && inside(ev, b)) { setup.level = i; sfx.tap(); } }); MENU.sz.forEach((b, i) => { if (inside(ev, b)) { setup.size = i; sfx.tap(); } }); }
+      }
+      if (pressed('Enter') || pressed('Space')) { if (!saved.tuto) startTuto(); else startGame(setup.cpu, setup.level, setup.size); scene = 'play'; }
+    },
+    draw() { drawMenu(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt;
+      for (const k in state.anim) { state.anim[k] += dt / tune.stick_time; if (state.anim[k] >= 1) delete state.anim[k]; }
+      for (const k in state.stones) if (state.stones[k].t < 1) state.stones[k].t += dt / tune.stone_time;
+      if (state.phase === 'over') state.endT += dt;
+      const tu = state.tuto;
+      if (tu) { tu.t += dt; if (tu.nudge) tu.nudge = Math.max(0, tu.nudge - dt); }
+      // the computer's turn (or the guided game's scripted reply)
+      if (state.phase === 'play' && !state.showRules) {
+        if (tu && !tu.done && TUTO[tu.step] && TUTO[tu.step].who === 1) { state.aiT += dt; if (state.aiT >= tune.ai_delay * 1.5) { state.aiT = 0; state.g.turn = 1; playEdge(TUTO[tu.step].edge, false); state.g.turn = 0; tu.step++; tu.t = 0; } }
+        else if (!tu && state.cpu && state.g.turn === 1) { state.aiT += dt; if (state.aiT >= tune.ai_delay) { state.aiT = 0; playEdge(R.MOVERS[state.level](state.g, rng), false); } }
+      }
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind === 'move') { state.hover = state.phase === 'play' && humanTurn() ? edgeAt(ev.x, ev.y) : -1; continue; }
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (tu && tu.done) { if (inside(ev, BTN.tutoDone)) { scene = 'title'; sfx.tap(); } continue; }
+        if (state.phase === 'over' && state.endT > tune.end_delay) {
+          if (inside(ev, BTN.endAgain)) { startGame(state.cpu, state.level, state.size); sfx.tap(); }
+          else if (inside(ev, BTN.endMenu)) { scene = 'title'; sfx.tap(); }
+          continue;
+        }
+        if (inside(ev, BTN.undo)) undo();
+        else if (inside(ev, BTN.again)) { if (tu) startTuto(); else startGame(state.cpu, state.level, state.size); sfx.tap(); }
+        else if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); }
+        else if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); }
+        else { const e = edgeAt(ev.x, ev.y); if (e >= 0) { state.cur = e; humanPlay(e); } }
+      }
+      if (scene !== 'play') return;
+      if (pressed('ArrowLeft')) moveCur(-1, 0);
+      if (pressed('ArrowRight')) moveCur(1, 0);
+      if (pressed('ArrowUp')) moveCur(0, -1);
+      if (pressed('ArrowDown')) moveCur(0, 1);
+      if (pressed('Space')) { if (tu && tu.done) scene = 'title'; else if (tu && TUTO[tu.step] && TUTO[tu.step].who === 0) humanPlay(TUTO[tu.step].edge); else if (state.phase === 'play') humanPlay(state.cur); } // in the guided game, Space plays where the hand points
+      if (pressed('KeyZ') || pressed('Backspace')) undo();
+      if (pressed('Escape')) { if (state.showRules) state.showRules = false; else scene = 'title'; }
+      if (pressed('Enter') && state.phase === 'over' && state.endT > tune.end_delay) startGame(state.cpu, state.level, state.size);
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+// ---- Drawing: carved wood, copper nails, sticks and polished stones -----------------------------------
+function drawTable() {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#e9dcc4'); g.addColorStop(1, '#dccaa9');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(120,85,50,0.07)'; for (let i = 0; i < 160; i++) ctx.fillRect((i * 197) % W, (i * 113) % H, 2, 2);
+}
+function carvedBoard(x, y, w, h) {
+  ctx.save(); ctx.shadowColor = 'rgba(40,25,15,0.45)'; ctx.shadowBlur = CHEAP ? 0 : 20; ctx.shadowOffsetY = 10;
+  rrect(x, y, w, h, 22); ctx.fillStyle = '#5b3a22'; ctx.fill(); ctx.restore();
+  const g = ctx.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, '#7a4f2e'); g.addColorStop(0.5, '#6b4428'); g.addColorStop(1, '#5c3a22');
+  rrect(x + 14, y + 14, w - 28, h - 28, 14); ctx.fillStyle = g; ctx.fill();
+  // wood grain
+  ctx.save(); rrect(x + 14, y + 14, w - 28, h - 28, 14); ctx.clip(); ctx.strokeStyle = 'rgba(40,22,10,0.18)'; ctx.lineWidth = 1.5;
+  for (let i = 0; i < 18; i++) { const yy = y + 30 + i * (h / 18); ctx.beginPath(); ctx.moveTo(x, yy); ctx.bezierCurveTo(x + w * 0.3, yy + 12 * Math.sin(i), x + w * 0.6, yy - 10 * Math.cos(i), x + w, yy + 6); ctx.stroke(); }
+  ctx.restore();
+  // a carved border: a row of little notched triangles
+  ctx.fillStyle = 'rgba(30,16,8,0.35)';
+  const notch = (px, py, ang) => { ctx.save(); ctx.translate(px, py); ctx.rotate(ang); ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.lineTo(0, 6); ctx.closePath(); ctx.fill(); ctx.restore(); };
+  for (let px = x + 30; px < x + w - 20; px += 20) { notch(px, y + 5, 0); notch(px, y + h - 5, Math.PI); }
+  for (let py = y + 30; py < y + h - 20; py += 20) { notch(x + 5, py, -Math.PI / 2); notch(x + w - 5, py, Math.PI / 2); }
+  rrect(x + 14, y + 14, w - 28, h - 28, 14); ctx.strokeStyle = 'rgba(240,200,150,0.25)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function nail(x, y, r) {
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
+  g.addColorStop(0, '#ffe0b0'); g.addColorStop(0.45, '#d98a4a'); g.addColorStop(1, '#7a3e18');
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = CHEAP ? 0 : 3; ctx.shadowOffsetY = 2;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill(); ctx.restore();
+}
+function stick(x1, y1, x2, y2, col, k = 1, ghost = false) {
+  const len = Math.hypot(x2 - x1, y2 - y1), ang = Math.atan2(y2 - y1, x2 - x1), w = Math.max(7, len * 0.09);
+  ctx.save(); ctx.translate(x1, y1); ctx.rotate(ang);
+  const inset = len * 0.1, l = (len - 2 * inset) * k;
+  if (ghost) ctx.globalAlpha = 0.45;
+  ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = CHEAP || ghost ? 0 : 4; ctx.shadowOffsetY = 2;
+  rrect(inset + (len - 2 * inset - l) / 2, -w / 2, l, w, w / 2); ctx.fillStyle = col; ctx.fill();
+  ctx.shadowColor = 'transparent'; ctx.strokeStyle = 'rgba(40,20,10,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,210,0.35)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(inset + 4, -w * 0.22); ctx.lineTo(len - inset - 4, -w * 0.22); ctx.stroke(); // a light grain along the stick
+  ctx.restore();
+}
+function stone(x, y, r, who, k = 1, glow = 0) {
+  const P = PLAYERS[who], drop = (1 - Math.min(1, Math.max(0, k))) * 30;
+  ctx.save(); ctx.globalAlpha = Math.min(1, Math.max(0, k) * 2);
+  if (glow > 0) { const gg = ctx.createRadialGradient(x, y, r * 0.3, x, y, r * 1.8); gg.addColorStop(0, `rgba(255,230,160,${0.55 * glow})`); gg.addColorStop(1, 'rgba(255,230,160,0)'); ctx.fillStyle = gg; ctx.fillRect(x - r * 2, y - r * 2, r * 4, r * 4); }
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x + 2, y + r * 0.55, r * 0.9, r * 0.32, 0, 0, Math.PI * 2); ctx.fill();
+  const g = ctx.createRadialGradient(x - r * 0.35, y - drop - r * 0.4, r * 0.1, x, y - drop, r);
+  g.addColorStop(0, P.light); g.addColorStop(0.6, P.stick); g.addColorStop(1, P.dark);
+  ctx.beginPath(); ctx.ellipse(x, y - drop, r, r * 0.86, 0.3, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.ellipse(x - r * 0.35, y - drop - r * 0.35, r * 0.22, r * 0.12, -0.6, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+function button(b, fill = PAPER, enabled = true, on = false) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.55;
+  paperCard(b.x, b.y, b.w, b.h, 12, on ? '#fff3bf' : fill, enabled ? 3 : 1); ctx.restore();
+  if (on) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 10); ctx.strokeStyle = '#c4553a'; ctx.lineWidth = 3; ctx.stroke(); }
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 16 ? 18 : 20, enabled ? INK : MUTED, 'center', 700);
+}
+function hand(x, y, t) { // a paper hand pointing down at (x, y)
+  const bob = Math.sin(t * 6) * 6;
+  ctx.save(); ctx.translate(x + 6, y - 20 - bob);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 5; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#f6e6cc'; ctx.strokeStyle = '#8a6a48'; ctx.lineWidth = 1.5;
+  rrect(-12, -62, 34, 30, 9); ctx.fill(); ctx.shadowColor = 'transparent'; ctx.stroke(); // the closed hand
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.3)'; ctx.shadowBlur = CHEAP ? 0 : 3; rrect(-12, -38, 11, 38, 5.5); ctx.fill(); ctx.restore(); rrect(-12, -38, 11, 38, 5.5); ctx.stroke(); // the pointing finger
+  ctx.beginPath(); ctx.moveTo(2, -40); ctx.lineTo(2, -52); ctx.moveTo(11, -40); ctx.lineTo(11, -52); ctx.stroke(); // folded fingers
+  ctx.fillStyle = '#c4553a'; rrect(-14, -72, 38, 10, 3); ctx.fill(); // a red paper cuff
+  ctx.restore();
+}
+function drawBoardGame() {
+  const g = state.g, { cell, x: ox, y: oy } = state.geo, Wb = g.B.W, Hb = g.B.H, won = state.phase === 'over';
+  carvedBoard(BOARD.x, BOARD.y, BOARD.w, BOARD.h);
+  // stones in the closed squares
+  for (const b in state.stones) {
+    const s = state.stones[b], bx = g.B.boxes[b], glow = won && state.winner === s.who ? 0.6 + 0.4 * Math.sin(state.endT * 5 + +b) : 0;
+    stone(ox + (bx.c + 0.5) * cell, oy + (bx.r + 0.5) * cell, cell * 0.28, s.who, s.t, glow);
+  }
+  // the sticks laid so far, the one under the mouse, the keyboard cursor
+  g.B.edges.forEach((ed, e) => {
+    const [x1, y1, x2, y2] = ed.kind === 'h' ? [ox + ed.c * cell, oy + ed.r * cell, ox + (ed.c + 1) * cell, oy + ed.r * cell] : [ox + ed.c * cell, oy + ed.r * cell, ox + ed.c * cell, oy + (ed.r + 1) * cell];
+    const d = g.drawn[e];
+    if (d >= 0) { const k = state.anim[e] !== undefined ? 1 - (1 - state.anim[e]) ** 2 : 1; stick(x1, y1, x2, y2, d === 2 ? '#c9a56e' : PLAYERS[d].stick, k); }
+    else if (!won && (e === state.hover || (e === state.cur && !state.tuto)) && humanTurn()) stick(x1, y1, x2, y2, PLAYERS[g.turn].stick, 1, true);
+  });
+  if (!won && !state.tuto && humanTurn()) { const ed = g.B.edges[state.cur], [mx, my] = mid(ed, cell, ox, oy); ctx.save(); ctx.setLineDash([4, 4]); ctx.lineDashOffset = -state.t * 16; ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(mx, my, cell * 0.2, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  for (let r = 0; r <= Hb; r++) for (let c = 0; c <= Wb; c++) nail(ox + c * cell, oy + r * cell, Math.max(6, cell * 0.075));
+}
+function playerCard(i, x, y) {
+  const g = state.g, P = PLAYERS[i], active = state.phase === 'play' && g.turn === i;
+  paperCard(x, y, 436, 92, 14, active ? '#fff6dc' : PAPER, active ? 5 : 2);
+  if (active) { rrect(x + 2, y + 2, 432, 88, 12); ctx.strokeStyle = P.stick; ctx.lineWidth = 3; ctx.stroke(); }
+  stone(x + 46, y + 46, 22, i, 1);
+  const name = state.cpu ? (i === 0 ? 'Toi' : `L'ordinateur · ${R.LEVELS[state.level]}`) : `Joueur ${P.name}`;
+  text(name, x + 84, y + 34, 21, INK, 'left', 700, SERIF);
+  text(state.cpu && i === 1 && active ? 'réfléchit…' : active ? 'à toi de jouer' : P.name.toLowerCase(), x + 84, y + 64, 16, MUTED, 'left', 600);
+  text(String(g.score[i]), x + 410, y + 46, 40, INK, 'right', 700, SERIF);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  drawBoardGame();
+  const g = state.g, tu = state.tuto;
+  text(TITLE, 812, 36, 28, INK, 'left', 700, SERIF);
+  text(tu ? 'Partie d\'essai' : `Plateau ${g.B.W} × ${g.B.H}`, 1248, 38, 16, MUTED, 'right', 700);
+  playerCard(0, 812, 70); playerCard(1, 812, 172);
+  const left = g.owner.filter(o => o < 0).length;
+  text(left ? `${left} carré${left > 1 ? 's' : ''} à prendre` : 'Tous les carrés sont pris', 1030, 290, 17, MUTED, 'center', 700);
+  paperCard(812, 312, 436, 76, 12, PAPER, 2);
+  text('Pose un bâton entre deux clous. Fermer un', 830, 336, 16, INK, 'left', 600);
+  text('carré donne sa pierre et un tour de plus.', 830, 362, 16, INK, 'left', 600);
+  button(BTN.undo, PAPER, !tu && state.history.length > 0 && state.phase === 'play'); button(BTN.again); button(BTN.rules); button(BTN.menu);
+  if (!tu) {
+    text('Clavier : flèches · Espace pose · Z retour', 812, 548, 15, MUTED, 'left', 600);
+    text('Astuce : ne pose pas le 3e côté d\'un carré,', 812, 576, 15, MUTED, 'left', 600);
+    text('l\'autre n\'aurait plus qu\'à le fermer.', 812, 598, 15, MUTED, 'left', 600);
+  }
+  if (tu) drawTuto();
+  if (state.phase === 'over' && state.endT > tune.end_delay && !tu) {
+    const s = g.score, w = state.winner;
+    paperCard(812, 528, 436, 180, 16, '#fff9db', 6);
+    const title = w < 0 ? 'Match nul !' : state.cpu ? (w === 0 ? 'Tu as gagné !' : 'L\'ordinateur gagne') : `${PLAYERS[w].name} gagne !`;
+    text(title, 834, 562, 26, INK, 'left', 700, SERIF);
+    text(`${PLAYERS[0].name} ${s[0]} · ${PLAYERS[1].name} ${s[1]}`, 834, 596, 18, MUTED, 'left', 700);
+    if (state.cpu && w === 0) text('La France s\'allume sur ta carte !', 1228, 596, 15, '#2b8a3e', 'right', 700);
+    button(BTN.endAgain, '#d3f9d8'); button(BTN.endMenu);
+  }
+  if (state.showRules) drawRules();
+}
+function drawTuto() {
+  const tu = state.tuto, step = TUTO[tu.step], { cell, x: ox, y: oy } = state.geo;
+  paperCard(84, 600, 630, 92, 14, '#fff9db', 6);
+  if (tu.done) {
+    text('Bravo ! Encore un conseil :', 400, 622, 19, INK, 'center', 700, SERIF);
+    text('évite de poser le 3e côté d\'un carré : l\'autre le fermerait.', 400, 650, 16, INK, 'center', 600);
+    ctx.save(); BTN.tutoDone.y = 518; button(BTN.tutoDone, '#d3f9d8'); ctx.restore();
+    return;
+  }
+  const say = tu.step === 3 ? TUTO[3].say : step.say;
+  text(say, 400, 646, 17, INK, 'center', 700);
+  if (step.who === 0) { const ed = state.g.B.edges[step.edge], [mx, my] = mid(ed, cell, ox, oy), shake = tu.nudge ? Math.sin(tu.nudge * 60) * 6 : 0; stick(...(ed.kind === 'h' ? [mx - cell / 2, my, mx + cell / 2, my] : [mx, my - cell / 2, mx, my + cell / 2]), PLAYERS[0].stick, 1, true); hand(mx + shake, my, state.t); }
+}
+function drawRules() {
+  ctx.fillStyle = 'rgba(40,25,15,0.55)'; ctx.fillRect(0, 0, W, H);
+  paperCard(140, 80, 1000, 590, 18, PAPER, 8);
+  text('Les règles de la Pipopipette', 640, 124, 30, INK, 'center', 700, SERIF);
+  const panels = [
+    ['1. À tour de rôle', 'chacun pose un bâton entre', 'deux clous voisins.'],
+    ['2. Un carré fermé', 'donne sa pierre à celui qui pose', 'le 4e côté, et il rejoue.'],
+    ['3. À la fin', 'quand tous les carrés sont pris,', 'le plus de pierres gagne.'],
+  ];
+  panels.forEach((p, i) => {
+    const x = 190 + i * 310, y = 170, c = 70;
+    paperCard(x, y, 280, 360, 12, '#f6ecd8', 2);
+    ctx.save(); rrect(x + 20, y + 20, 240, 190, 10); ctx.clip(); ctx.fillStyle = '#6b4428'; ctx.fillRect(x + 20, y + 20, 240, 190); ctx.restore();
+    const ox = x + 70, oy = y + 45;
+    const drawn = i === 0 ? [[0, 0, 1, 0, 0]] : i === 1 ? [[0, 0, 1, 0, 0], [0, 0, 0, 1, 1], [1, 0, 1, 1, 0], [0, 1, 1, 1, 0]] : [[0, 0, 1, 0, 0], [0, 0, 0, 1, 1], [1, 0, 1, 1, 0], [0, 1, 1, 1, 0], [1, 0, 2, 0, 1], [2, 0, 2, 1, 1], [1, 1, 2, 1, 0], [0, 1, 0, 2, 0], [1, 1, 1, 2, 1], [0, 2, 1, 2, 0], [1, 2, 2, 2, 1], [2, 1, 2, 2, 0]];
+    for (const [a, b2, c2, d, who] of drawn) stick(ox + a * c, oy + b2 * c, ox + c2 * c, oy + d * c, PLAYERS[who].stick);
+    if (i >= 1) stone(ox + 0.5 * c, oy + 0.5 * c, 18, 0);
+    if (i === 2) { stone(ox + 1.5 * c, oy + 0.5 * c, 18, 1); stone(ox + 0.5 * c, oy + 1.5 * c, 18, 0); stone(ox + 1.5 * c, oy + 1.5 * c, 18, 0); }
+    for (let r = 0; r <= 2; r++) for (let q = 0; q <= 2; q++) nail(ox + q * c, oy + r * c, 6);
+    text(p[0], x + 140, y + 244, 20, INK, 'center', 700, SERIF);
+    text(p[1], x + 140, y + 280, 16, INK, 'center', 600); text(p[2], x + 140, y + 304, 16, INK, 'center', 600);
+  });
+  text('Astuce : ne pose pas le 3e côté d\'un carré, l\'autre n\'aurait plus qu\'à le fermer.', 640, 566, 17, MUTED, 'center', 700);
+  button(BTN.close, '#d3f9d8');
+}
+// ---- The menu: a wooden table with the paper world map and the game's origin card ----------------------
+const CONTINENTS = [
+  [[.05, .15], [.18, .08], [.3, .1], [.33, .2], [.27, .3], [.24, .42], [.2, .45], [.14, .35], [.07, .3]],
+  [[.24, .48], [.31, .52], [.34, .62], [.3, .8], [.27, .9], [.24, .78], [.22, .6]],
+  [[.44, .14], [.52, .1], [.58, .14], [.56, .24], [.5, .3], [.45, .28], [.43, .22]],
+  [[.44, .34], [.52, .32], [.6, .38], [.62, .5], [.58, .62], [.54, .76], [.5, .72], [.47, .56], [.42, .46]],
+  [[.58, .1], [.75, .06], [.92, .12], [.95, .24], [.86, .36], [.78, .44], [.7, .4], [.63, .34], [.58, .24]],
+  [[.8, .66], [.9, .64], [.93, .74], [.85, .8], [.79, .74]],
+  [[.612, .63], [.632, .615], [.638, .7], [.62, .72]],
+];
+const PINS = [{ name: 'France', at: [.485, .235], me: true }, { at: [.57, .36] }, { at: [.455, .46] }, { at: [.632, .665] }, { at: [.36, .3] }]; // the other pins wait for the series' next games
+function worldMap(x, y, w, h, lit) {
+  paperCard(x, y, w, h, 10, '#f3e6c8', 3);
+  ctx.save(); rrect(x, y, w, h, 10); ctx.clip();
+  ctx.fillStyle = '#cfdde0'; ctx.fillRect(x + 10, y + 10, w - 20, h - 20); // the sea, pale paper blue
+  ctx.strokeStyle = 'rgba(80,110,130,0.2)'; ctx.lineWidth = 1; for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo(x, y + i * h / 6); ctx.lineTo(x + w, y + i * h / 6); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x + i * w / 6, y); ctx.lineTo(x + i * w / 6, y + h); ctx.stroke(); }
+  for (const poly of CONTINENTS) {
+    ctx.save(); ctx.shadowColor = 'rgba(60,40,25,0.25)'; ctx.shadowBlur = CHEAP ? 0 : 4; ctx.shadowOffsetY = 2;
+    ctx.beginPath(); poly.forEach(([px, py], i) => { const X = x + 10 + px * (w - 20), Y = y + 10 + py * (h - 20); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.closePath();
+    ctx.fillStyle = '#e8d6ae'; ctx.fill(); ctx.restore(); ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+  ctx.restore();
+  for (const p of PINS) {
+    const X = x + 10 + p.at[0] * (w - 20), Y = y + 10 + p.at[1] * (h - 20), on = p.me && lit;
+    if (on) { const g = ctx.createRadialGradient(X, Y, 2, X, Y, 26); g.addColorStop(0, 'rgba(255,200,80,0.8)'); g.addColorStop(1, 'rgba(255,200,80,0)'); ctx.fillStyle = g; ctx.fillRect(X - 26, Y - 26, 52, 52); }
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(X + 1, Y + 2, 5, 2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#6b4a2e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - 16); ctx.stroke();
+    ctx.beginPath(); ctx.arc(X, Y - 20, p.me ? 7 : 5, 0, Math.PI * 2); ctx.fillStyle = on ? '#f2b33c' : p.me ? '#c4553a' : '#bfae8e'; ctx.fill(); ctx.strokeStyle = 'rgba(60,30,10,0.6)'; ctx.lineWidth = 1.2; ctx.stroke();
+    if (p.me) text(on ? 'France · allumée' : 'France', X + 12, Y - 22, 14, INK, 'left', 700, SERIF);
+  }
+}
+function drawMenu() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Les Jeux du Monde', 360, 44, 18, MUTED, 'center', 700);
+  text(TITLE, 360, 76, 38, INK, 'center', 700, SERIF);
+  worldMap(40, 104, 640, 330, saved.france);
+  paperCard(40, 450, 640, 250, 14, '#fbf3e4', 3);
+  text('D\'où vient ce jeu ?', 64, 480, 20, INK, 'left', 700, SERIF);
+  const fiche = [
+    'France, 1889. Le mathématicien Édouard Lucas, à qui l\'on doit',
+    'aussi les Tours de Hanoï, décrit ce jeu de papier et de crayon',
+    'sous le joli nom de « pipopipette ».',
+    'On y joue dans le monde entier : les Anglais l\'appellent',
+    '« Dots and Boxes », les points et les boîtes. Ici, les points',
+    'sont des clous de cuivre et les carrés gagnent une pierre.',
+  ];
+  fiche.forEach((l, i) => text(l, 64, 516 + i * 28, 16, '#5e4a33', 'left', 600));
+  // choices
+  paperCard(704, 104, 552, 596, 16, PAPER, 3);
+  text('Choisis ta partie', 724, 140, 24, INK, 'left', 700, SERIF);
+  button(MENU.two, PAPER, true, !setup.cpu); button(MENU.cpu, PAPER, true, setup.cpu);
+  text('Niveau de l\'ordinateur', 724, 274, 16, MUTED, 'left', 700);
+  MENU.lv.forEach((b, i) => button(b, PAPER, setup.cpu, setup.cpu && setup.level === i));
+  text('Taille du plateau', 724, 382, 16, MUTED, 'left', 700);
+  MENU.sz.forEach((b, i) => button(b, PAPER, true, setup.size === i));
+  button(MENU.play, '#d3f9d8');
+  button(MENU.tuto, saved.tuto ? PAPER : '#fff3bf'); button(MENU.rules);
+  // victories: one stone per level and board beaten
+  text('Tes victoires contre l\'ordinateur', 724, 640, 15, MUTED, 'left', 700);
+  for (let l = 0; l < 3; l++) for (let s = 0; s < 3; s++) {
+    const x = 1006 + s * 26 + l * 86, y = 640, got = saved.niveaux[l * 3 + s];
+    if (got) stone(x, y, 9, 0); else { ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(139,106,69,0.5)'; ctx.lineWidth = 1.5; ctx.stroke(); }
+  }
+  ['Déb.', 'Malin', 'Exp.'].forEach((n, l) => text(n, 1032 + l * 86, 666, 12, MUTED, 'center', 700));
+  if (!saved.tuto) text('Première fois ? Commence par la partie d\'essai.', 980, 684, 14, '#c4553a', 'center', 700);
+  if (state.showRules) { ctx.save(); drawRules(); ctx.restore(); }
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawTable();
+  text('Figures de la Pipopipette', W / 2, 40, 34, INK, 'center', 700, SERIF);
+  carvedBoard(60, 80, 400, 300);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) nail(130 + c * 90, 140 + r * 90, 9);
+  stick(130, 140, 220, 140, PLAYERS[0].stick); stick(220, 140, 220, 230, PLAYERS[1].stick); stick(130, 140, 130, 230, '#c9a56e'); stick(130, 230, 220, 230, PLAYERS[0].stick);
+  stone(175, 185, 24, 0);
+  text('Le plateau sculpté, les clous, les bâtons', 260, 410, 16, INK, 'center', 700, SERIF);
+  stone(560, 200, 40, 0); stone(680, 200, 40, 1); text('Pierre ambre', 560, 270, 16, INK, 'center', 700, SERIF); text('Pierre jade', 680, 270, 16, INK, 'center', 700, SERIF);
+  stick(520, 330, 620, 330, PLAYERS[0].stick); stick(650, 330, 750, 330, PLAYERS[1].stick); text('Bâtons ambre et jade', 635, 370, 16, INK, 'center', 700, SERIF);
+  hand(900, 230, 0); text('La main de la partie d\'essai', 900, 270, 16, INK, 'center', 700, SERIF);
+  worldMap(60, 450, 520, 240, true); text('La carte du monde', 860, 570, 18, INK, 'center', 700, SERIF);
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, MUTED, 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+startGame(params.get('mode') !== 'two', Number(params.get('level') || 1) - 1, Math.max(0, SIZES.indexOf(Number(params.get('size') || 5))));
+if (params.get('tuto') === '1' || (!saved.tuto && !params.get('scene'))) { startTuto(); scene = 'play'; } // the very first visit opens on the guided game
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

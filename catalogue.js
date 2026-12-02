@@ -167,4 +167,16 @@ window.CATALOGUE = [
     etoilesCle: 'allume-les-tous-stars',
     etoilesMot: ['jardin allumé', 'jardins allumés'],
   },
+  {
+    titre: 'La Pipopipette',
+    dossier: 'pipopipette',
+    image: 'img/pipopipette.png',
+    pitch: 'Le jeu des points et des carrés, décrit en 1889 par Édouard Lucas : pose des bâtons entre les clous, ferme les carrés et gagne leurs pierres. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · dès 7 ans',
+    tags: ['Jeu de plateau', 'France', 'À deux'],
+    ajoute: '2026-12-02',
+    rubrique: 'Jeux du Monde',
+    etoilesCle: 'pipopipette-stars',
+    etoilesMot: ['victoire contre l\'ordinateur', 'victoires contre l\'ordinateur'],
+  },
 ];
