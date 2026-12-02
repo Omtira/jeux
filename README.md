@@ -1,6 +1,6 @@
 # Jeux
 
-14 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants et 6 casse-têtes pour tous les âges.
+15 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges et 1 jeu de plateau du monde, à deux ou contre l'ordinateur.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -38,6 +38,14 @@ Pour tous les âges : des énigmes à solution unique, sans chrono, avec un reto
 | <img src="img/la-traversee.png" width="160" alt=""> | [La Traversée](https://omtira.github.io/jeux/la-traversee/) | Le loup, la chèvre et le chou, puis la ferme et les moutons : fais traverser tout le monde sans laisser seuls ceux qui se mangent. 12 niveaux. | Souris, doigt ou clavier · tous âges |
 | <img src="img/pixels-caches.png" width="160" alt=""> | [Pixels Cachés](https://omtira.github.io/jeux/pixels-caches/) | Suis les chiffres des lignes et des colonnes pour colorier les bonnes cases : un dessin caché apparaît, puis se colore. 15 grilles, du 5×5 au 15×15. | Souris, doigt ou clavier · tous âges |
 | <img src="img/allume-les-tous.png" width="160" alt=""> | [Allume-les tous](https://omtira.github.io/jeux/allume-les-tous/) | Chaque lanterne de papier bascule avec ses voisines : trouve les bonnes touches pour toutes les allumer. 15 jardins, avec des lanternes magiques. | Souris, doigt ou clavier · tous âges |
+
+## Jeux du Monde
+
+Des jeux de plateau traditionnels venus de différents pays, à jouer à deux sur le même écran ou contre l'ordinateur à trois niveaux (Débutant, Malin, Expert). Chacun raconte d'où il vient, et une carte du monde se remplit au fil de la série.
+
+| | Jeu | Le principe | Commandes |
+|---|---|---|---|
+| <img src="img/pipopipette.png" width="160" alt=""> | [La Pipopipette](https://omtira.github.io/jeux/pipopipette/) | Le jeu des points et des carrés, décrit en 1889 par Édouard Lucas : pose des bâtons entre les clous, ferme les carrés et gagne leurs pierres. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · dès 7 ans |
 
 ## Bon à savoir
 
