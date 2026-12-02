@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a gold free cell holding an engraved card, on green felt -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#235c41"/>
+  <rect x="14" y="8" width="36" height="48" rx="4" fill="none" stroke="#e8b04a" stroke-width="2.5"/>
+  <rect x="18" y="12" width="28" height="40" rx="3" fill="#fbf6ea" stroke="#5a4630" stroke-width="1.2"/>
+  <path d="M32 26 C38 30 39 36 33 37 L35 42 L29 42 L31 37 C25 36 26 30 32 26 Z" fill="#2a2320"/>
+  <text x="21" y="21" font-family="Georgia, serif" font-weight="700" font-size="8" fill="#2a2320">A</text>
+</svg>

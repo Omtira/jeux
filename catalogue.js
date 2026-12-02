@@ -251,4 +251,16 @@ window.CATALOGUE = [
     etoilesCle: 'la-patience-stars',
     etoilesMot: ['donne gagnée', 'donnes gagnées'],
   },
+  {
+    titre: 'La Cellule libre',
+    dossier: 'la-cellule-libre',
+    image: 'img/la-cellule-libre.png',
+    pitch: 'Toutes les cartes sont visibles : avec 4 cellules et un peu d\'avance, monte-les de l\'As au Roi. 597 donnes toutes prouvées gagnables, une donne du jour et un indice.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Jeu de cartes', 'Réflexion', 'Donne du jour'],
+    ajoute: '2026-12-02',
+    rubrique: 'Salon de cartes',
+    etoilesCle: 'la-cellule-libre-stars',
+    etoilesMot: ['donne gagnée', 'donnes gagnées'],
+  },
 ];
