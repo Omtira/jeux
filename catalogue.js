@@ -311,4 +311,16 @@ window.CATALOGUE = [
     etoilesCle: 'le-rami-stars',
     etoilesMot: ['manche gagnée', 'manches gagnées'],
   },
+  {
+    titre: 'Le Reversi',
+    dossier: 'le-reversi',
+    image: 'img/le-reversi.png',
+    pitch: 'Pose tes pions de laiton pour encadrer ceux d\'ivoire et les retourner, tiens les coins, finis avec le plus de pions. À deux sur le même écran ou contre l\'ordinateur, Débutant, Malin ou Expert.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Duel', 'À deux ou contre l\'ordinateur', 'Pendule facultative'],
+    ajoute: '2026-12-03',
+    rubrique: 'Cabinet de stratégie',
+    etoilesCle: 'le-reversi-stars',
+    etoilesMot: ['partie gagnée', 'parties gagnées'],
+  },
 ];

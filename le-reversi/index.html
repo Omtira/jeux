@@ -1,0 +1,654 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les adultes prennent-ils plaisir à des duels courts où un coin pris au bon moment retourne la partie ? -->
+<!-- Date: 2026-12-03 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Reversi</title>
+<meta name="description" content="Pose tes pions de laiton pour encadrer ceux d'ivoire et les retourner, tiens les coins, finis avec le plus de pions. À deux sur le même écran ou contre l'ordinateur, Débutant, Malin ou Expert.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Le Reversi">
+<meta property="og:description" content="Pose tes pions de laiton pour encadrer ceux d'ivoire et les retourner, tiens les coins, finis avec le plus de pions. À deux sur le même écran ou contre l'ordinateur, Débutant, Malin ou Expert.">
+<meta property="og:url" content="https://omtira.github.io/jeux/le-reversi/">
+<meta property="og:image" content="https://omtira.github.io/jeux/le-reversi/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Le Reversi">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/le-reversi/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #2a1a10; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #3a2a1c;
+    background: #f6efdf; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #8a6a48;
+  }
+  #back:hover { background: #fffaf0; }
+  #back:focus-visible { outline: 3px solid #e8b04a; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="rules.js"></script>
+<script>
+'use strict';
+// Le Reversi: the game of flipping pieces, for two on one screen or against the computer at three levels, in a games cabinet of marquetry and brass.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Le Reversi';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed; // the game has no gameplay randomness: each deal is a numbered, proven shuffle (rules.js)
+function rng() { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+let fxSeed = 73;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const R = window.REVERSI;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0], ratio = 1;
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0]; ratio = r; boardCache = null;
+}
+const INK = '#2a2320', BRICK = '#a8322a', IVORY = '#f6efdf', PAPER = '#f6efdf', MUTED = '#6e5a45', GOLD = '#e8b04a', FELT = '#235c41';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r, c = ctx) {
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 10; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.stroke();
+}
+function wrapText(s, x, y, maxW, size, color = INK, weight = 700, font = FONT) { // left-aligned lines; returns the next line's y
+  ctx.font = `${weight} ${size}px ${font}`; let line = '', yy = y;
+  for (const w of s.split(' ')) { if (line && ctx.measureText(line + ' ' + w).width > maxW) { text(line, x, yy, size, color, 'left', weight, font); line = w; yy += size + 7; } else line = (line + ' ' + w).trim(); }
+  text(line, x, yy, size, color, 'left', weight, font); return yy + size + 10;
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('pointerup', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: cards on felt ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function swish(freq, vol, len = 0.08) { // filtered noise: a card sliding on felt
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  place() { swish(900, 0.45, 0.05); tone(330, 0.12, 'sine', 0.06); }, // a piece set down on wood
+  flips(n, step) { for (let k = 0; k < Math.min(n, 12); k++) tone(620 + k * 45, 0.08, 'triangle', 0.045, 0.12 + k * step); }, // the cascade, a note higher per piece
+  pass() { [523, 392].forEach((f, i) => tone(f, 0.25, 'sine', 0.06, i * 0.12)); },
+  no() { tone(196, 0.14, 'sine', 0.08); },
+  undo() { swish(1800, 0.3, 0.06); },
+  lose() { [523, 466, 392].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, i * 0.16)); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.09, i * 0.12)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+
+
+// ---- Saved progress ------------------------------------------------------------------------------------
+let saved = { w0: [], w1: [], w2: [], duo: { j1: 0, j2: 0, draw: 0 }, level: 0, mode: 'ai', clock: 0, next: 1, played: 0, seen: false };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('le-reversi-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('le-reversi-stars', JSON.stringify(saved)); } catch (e) {} }
+const winsAt = l => saved['w' + l];
+const COLOR = ['', 'laiton', 'ivoire'], COLOR_UP = ['', 'Laiton', 'Ivoire'];
+const COLS = 'abcdefgh';
+const sqName = i => COLS[i & 7] + ((i >> 3) + 1);
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BX = () => { const s = tune.cell; return { x: 452 - 4 * s, y: 362 - 4 * s, s }; }; // the board's top-left and cell size
+function sqAt(p) { const b = BX(), c = Math.floor((p.x - b.x) / b.s), r = Math.floor((p.y - b.y) / b.s); return c >= 0 && c < 8 && r >= 0 && r < 8 ? r * 8 + c : -1; }
+const center = i => { const b = BX(); return [b.x + ((i & 7) + 0.5) * b.s, b.y + ((i >> 3) + 0.5) * b.s]; };
+const PANEL = { x: 930, w: 330 };
+const BTN = {
+  undo: { x: 930, y: 352, w: 160, h: 50, label: 'Retour' }, again: { x: 1100, y: 352, w: 160, h: 50, label: 'Nouvelle partie' },
+  rules: { x: 930, y: 412, w: 160, h: 50, label: 'Les règles' }, menu: { x: 1100, y: 412, w: 160, h: 50, label: 'Menu' },
+  review: { x: 930, y: 472, w: 330, h: 50, label: 'Revoir la partie' },
+  close: { x: 540, y: 612, w: 200, h: 54, label: 'J\'ai compris' },
+  endReview: { x: 262, y: 420, w: 200, h: 54, label: 'Revoir la partie' }, endAgain: { x: 476, y: 420, w: 190, h: 54, label: 'Nouvelle partie' },
+  prev: { x: 930, y: 540, w: 100, h: 50, label: '◀' }, next: { x: 1160, y: 540, w: 100, h: 50, label: '▶' }, done: { x: 1040, y: 540, w: 110, h: 50, label: 'Fin' },
+};
+const MENU = {
+  mode: [['ai', 'Contre l\'ordinateur'], ['duo', 'À deux sur cet écran']].map(([m, label], i) => ({ m, x: 724 + i * 262, y: 172, w: 250, h: 52, label })),
+  lv: [0, 1, 2].map(i => ({ i, x: 724 + i * 175, y: 270, w: 162, h: 50, label: R.LEVELS[i] })),
+  clock: [0, 1, 2].map(i => ({ i, x: 724 + i * 175, y: 366, w: 162, h: 46, label: ['Sans pendule', '', ''][i] })),
+  play: { x: 724, y: 432, w: 512, h: 60, label: 'Jouer' },
+  rules: { x: 724, y: 504, w: 512, h: 46, label: 'Les règles' },
+};
+const clockLabel = i => (i === 0 ? 'Sans pendule' : `${i === 1 ? tune.clock_short : tune.clock_long} min chacun`);
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+let boardCache = null; // the marquetry board drawn once (redrawn on resize)
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, g: null, num: 0, mode: 'ai', level: 0, human: 1, brassName: '', phase: 'play', aiT: 0, ai: false, note: '', noteT: 0, endT: 0, showRules: false, hover: -1, cur: 27, keyed: false, anim: {}, animEnd: 0, undo: [], review: -1, clock: [0, 0, 0], clocked: false, result: null };
+}
+// Who plays which colour: against the computer you play brass; two people swap colours each game.
+function startGame() {
+  const n = Number(params.get('game')) || saved.next;
+  state.num = n; state.mode = saved.mode; state.level = saved.level;
+  if (!params.get('game')) { saved.next++; save(); }
+  state.g = R.newGame();
+  Object.assign(state, { phase: 'play', aiT: 0, note: '', noteT: 0, endT: 0, hover: -1, cur: 19, anim: {}, animEnd: 0, undo: [], review: -1, result: null });
+  state.human = 1;
+  state.duoSwap = state.mode === 'duo' && n % 2 === 0; // on even games the second person plays brass
+  const mins = saved.clock === 1 ? tune.clock_short : saved.clock === 2 ? tune.clock_long : 0;
+  state.clocked = mins > 0; state.clock = [0, mins * 60, mins * 60];
+  sfx.place();
+  events.push({ type: 'game', num: n, mode: state.mode, level: R.LEVELS[state.level], clock: mins });
+}
+const isAI = p => state.mode === 'ai' && p !== state.human;
+const nameOf = p => (state.mode === 'ai' ? (p === state.human ? 'Toi' : `L'ordinateur`) : (p === 1) !== !!state.duoSwap ? 'Joueur 1' : 'Joueur 2');
+function say(s) { state.note = s; state.noteT = 0; }
+const busy = () => state.t < state.animEnd;
+// One move, the person's or the computer's: the cascade is timed square by square along each line.
+function doMove(i) {
+  const g = state.g, p = g.turn, lines = R.linesOf(g.board, i, p);
+  if (!lines.length) return false;
+  if (!isAI(p)) state.undo.push({ board: g.board.slice(), turn: g.turn, over: g.over, history: g.history.slice(), clock: state.clock.slice() });
+  R.play(g, i);
+  const t0 = state.t; state.anim = { [i]: { t: t0, from: 0, to: p } };
+  let last = t0 + tune.flip_time * 0.6;
+  for (const line of lines) line.forEach((k, j) => { const t = t0 + 0.12 + j * tune.flip_step; state.anim[k] = { t, from: R.other(p), to: p }; last = Math.max(last, t + tune.flip_time); });
+  state.animEnd = last;
+  const n = lines.reduce((a, l) => a + l.length, 0);
+  sfx.place(); sfx.flips(n, tune.flip_step);
+  say(state.mode === 'ai' ? (isAI(p) ? `L'ordinateur joue ${sqName(i)} et retourne ${n} pion${n > 1 ? 's' : ''}.` : '') : '');
+  const last2 = g.history[g.history.length - 1];
+  if (last2 && last2.pass) { say(`${nameOf(last2.p)} ne peut pas jouer et passe : ${nameOf(p) === 'Toi' ? 'tu rejoues' : nameOf(p) + ' rejoue'}.`); state.passT = state.t; sfx.pass(); }
+  events.push({ type: 'move', who: p, sq: sqName(i), flips: n, pass: !!(last2 && last2.pass) });
+  if (g.over) finish('count');
+  return true;
+}
+function finish(reason, loser) {
+  const g = state.g; state.phase = 'over'; state.endT = 0; saved.played++;
+  let w = R.winner(g); if (reason === 'time') w = R.other(loser);
+  state.result = { w, reason, a: R.count(g.board, 1), b: R.count(g.board, 2) };
+  if (state.mode === 'ai') { if (w === state.human) { winsAt(state.level).push(state.num); sfx.win(); } else sfx.lose(); }
+  else { if (w === 0) saved.duo.draw++; else saved.duo[nameOf(w) === 'Joueur 1' ? 'j1' : 'j2']++; sfx.win(); }
+  save(); state.score = saved.w0.length + saved.w1.length + saved.w2.length;
+  events.push({ type: 'end', winner: w, reason, brass: state.result.a, ivory: state.result.b });
+}
+function humanAt(i) {
+  const g = state.g;
+  if (state.phase !== 'play' || isAI(g.turn) || busy() || state.showRules) return;
+  if (i < 0) return;
+  if (!R.flipsOf(g.board, i, g.turn).length) { sfx.no(); say(g.board[i] ? 'Cette case est déjà prise.' : 'Ici, ton pion n\'encadre aucun pion adverse : choisis une case marquée d\'un point.'); return; }
+  doMove(i);
+}
+function undo() {
+  if (state.phase === 'over' || busy() || !state.undo.length) { sfx.no(); say(state.undo.length ? '' : 'Rien à reprendre.'); return; }
+  const s = state.undo.pop(), g = state.g;
+  g.board = s.board; g.turn = s.turn; g.over = s.over; g.history = s.history; state.clock = s.clock; state.anim = {}; state.aiT = 0;
+  sfx.undo(); say('Coup repris.');
+}
+// The board as it was after move k of the history (passes included), for the review.
+function boardAfter(k) { const g = R.newGame(); for (const h of state.g.history.slice(0, k)) if (!h.pass) R.play(g, h.i); return g.board; }
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        const m = MENU.mode.find(b => inside(ev, b)), l = MENU.lv.find(b => inside(ev, b)), c = MENU.clock.find(b => inside(ev, b));
+        if (m) { saved.mode = m.m; save(); sfx.tap(); }
+        else if (l && saved.mode === 'ai') { saved.level = l.i; save(); sfx.tap(); }
+        else if (c) { saved.clock = c.i; save(); sfx.tap(); }
+        else if (inside(ev, MENU.play)) { startGame(); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.rules)) { state.showRules = true; sfx.tap(); }
+      }
+      if (pressed('Enter') || pressed('Space')) { startGame(); scene = 'play'; }
+    },
+    draw() { drawMenu(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt; state.noteT += dt;
+      const g = state.g;
+      if (state.phase === 'over') state.endT += dt;
+      // the clock runs for the player to move, once the pieces have settled
+      if (state.clocked && state.phase === 'play' && !busy() && !state.showRules) {
+        state.clock[g.turn] = Math.max(0, state.clock[g.turn] - dt);
+        if (state.clock[g.turn] === 0) { say(`${nameOf(g.turn)} n'a plus de temps.`); finish('time', g.turn); }
+      }
+      // the computer
+      state.ai = state.phase === 'play' && isAI(g.turn);
+      if (state.ai && !busy() && !state.showRules) { state.aiT += dt; if (state.aiT >= tune.ai_delay) { state.aiT = 0; doMove(R.MOVERS[state.level](g, rng)); } }
+      else if (!state.ai) state.aiT = 0;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind === 'move') { state.hover = sqAt(ev); continue; }
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (state.review >= 0) {
+          if (inside(ev, BTN.prev)) { state.review = Math.max(0, state.review - 1); sfx.tap(); }
+          else if (inside(ev, BTN.next)) { state.review = Math.min(g.history.length, state.review + 1); sfx.tap(); }
+          else if (inside(ev, BTN.done)) { state.review = -1; sfx.tap(); }
+          else if (inside(ev, BTN.again)) { startGame(); sfx.tap(); }
+          else if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); }
+          continue;
+        }
+        if (state.phase === 'over' && state.endT > tune.end_delay) {
+          if (inside(ev, BTN.endReview) || inside(ev, BTN.review)) { state.review = 0; sfx.tap(); continue; }
+          if (inside(ev, BTN.endAgain) || inside(ev, BTN.again)) { startGame(); sfx.tap(); continue; }
+          if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); continue; }
+          if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); continue; }
+          continue;
+        }
+        if (inside(ev, BTN.undo)) { undo(); continue; }
+        if (inside(ev, BTN.again)) { startGame(); sfx.tap(); continue; }
+        if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); continue; }
+        if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); continue; }
+        const i = sqAt(ev); if (i >= 0) { state.hover = i; humanAt(i); }
+      }
+      if (scene !== 'play') return;
+      // the keyboard: arrows move a cursor on the board; in the review they step through the moves
+      if (state.review >= 0) {
+        if (pressed('ArrowLeft')) state.review = Math.max(0, state.review - 1);
+        if (pressed('ArrowRight')) state.review = Math.min(g.history.length, state.review + 1);
+        if (pressed('Escape') || pressed('Enter')) state.review = -1;
+        return;
+      }
+      if (state.phase === 'over') { if (state.endT > tune.end_delay) { if (pressed('Enter') || pressed('Space')) startGame(); if (pressed('KeyR')) state.review = 0; } }
+      else if (!state.showRules) {
+        let r = state.cur >> 3, c = state.cur & 7;
+        if (pressed('ArrowLeft')) c = (c + 7) % 8; if (pressed('ArrowRight')) c = (c + 1) % 8;
+        if (pressed('ArrowUp')) r = (r + 7) % 8; if (pressed('ArrowDown')) r = (r + 1) % 8;
+        state.cur = r * 8 + c;
+        if (pressed('Enter') || pressed('Space')) humanAt(state.cur);
+        if (pressed('Backspace')) undo();
+      }
+      if (pressed('Escape')) { if (state.showRules) state.showRules = false; else scene = 'title'; }
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+function button(b, fill = PAPER, enabled = true, glow = 0) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.5;
+  if (glow) { ctx.save(); ctx.shadowColor = `rgba(255,205,110,${glow})`; ctx.shadowBlur = 22; rrect(b.x, b.y, b.w, b.h, 10); ctx.fillStyle = 'rgba(255,205,110,0.4)'; ctx.fill(); ctx.restore(); }
+  paperCard(b.x, b.y, b.w, b.h, 10, fill, enabled ? 3 : 1); ctx.restore();
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 14 ? 18 : 19, enabled ? INK : MUTED, 'center', 700);
+}
+// ---- Drawing: a games cabinet under a lamp: marquetry, green leather, brass and ivory ------------------
+const WALNUT = '#3b2416', LEATHER = '#2f5a3c', GILT = '#d9b062';
+function drawRoom() {
+  // dark table wood, lit by a warm lamp from the upper left
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha = 0.18; ctx.strokeStyle = '#5a3a24'; ctx.lineWidth = 1;
+  for (let y = 6; y < H; y += 9) { ctx.beginPath(); ctx.moveTo(0, y); for (let x = 0; x <= W; x += 40) ctx.lineTo(x, y + Math.sin(x * 0.011 + y * 0.07) * 3); ctx.stroke(); }
+  ctx.restore();
+  const g = ctx.createRadialGradient(330, 140, 40, 420, 300, 900);
+  g.addColorStop(0, 'rgba(255,214,150,0.32)'); g.addColorStop(0.45, 'rgba(255,190,120,0.08)'); g.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+// The board, drawn once into its own canvas: a walnut frame, a band of tooled green leather with
+// engraved coordinates, then 64 squares of two veneers with a light fillet, and four brass studs.
+function buildBoard() {
+  const b = BX(), m = 46, w = 8 * b.s + 2 * m, cv = document.createElement('canvas');
+  cv.width = Math.ceil(w * ratio); cv.height = Math.ceil(w * ratio);
+  const c = cv.getContext('2d'); c.scale(ratio, ratio);
+  let s0 = 91; const rnd = () => { s0 = (s0 * 16807) % 2147483647; return s0 / 2147483647; };
+  // walnut frame with a bevel
+  rrect(0, 0, w, w, 14, c); const fr = c.createLinearGradient(0, 0, w, w); fr.addColorStop(0, '#6a4228'); fr.addColorStop(1, '#3a2213'); c.fillStyle = fr; c.fill();
+  c.strokeStyle = 'rgba(255,220,170,0.25)'; c.lineWidth = 2; rrect(3, 3, w - 6, w - 6, 12, c); c.stroke();
+  // green leather band, tooled with a gold rule
+  rrect(14, 14, w - 28, w - 28, 8, c); const lg = c.createLinearGradient(0, 0, w, w); lg.addColorStop(0, '#3c6e4a'); lg.addColorStop(1, '#244632'); c.fillStyle = lg; c.fill();
+  c.save(); c.globalAlpha = 0.08; for (let i = 0; i < 1600; i++) { c.fillStyle = rnd() < 0.5 ? '#000' : '#fff'; c.fillRect(14 + rnd() * (w - 28), 14 + rnd() * (w - 28), 1.4, 1.4); } c.restore();
+  c.strokeStyle = GILT; c.lineWidth = 1.4; rrect(22, 22, w - 44, w - 44, 5, c); c.stroke();
+  c.setLineDash([2, 4]); rrect(27, 27, w - 54, w - 54, 4, c); c.stroke(); c.setLineDash([]);
+  // engraved coordinates in the leather
+  c.fillStyle = 'rgba(230,200,130,0.85)'; c.font = `700 15px ${SERIF}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (let k = 0; k < 8; k++) { c.fillText(COLS[k], m + (k + 0.5) * b.s, 34); c.fillText(COLS[k], m + (k + 0.5) * b.s, w - 34); c.fillText(String(k + 1), 34, m + (k + 0.5) * b.s); c.fillText(String(k + 1), w - 34, m + (k + 0.5) * b.s); }
+  // the squares: maple and walnut veneers, the grain turning a quarter between neighbours
+  for (let r = 0; r < 8; r++) for (let k = 0; k < 8; k++) {
+    const x = m + k * b.s, y = m + r * b.s, light = (r + k) % 2 === 0;
+    c.save(); c.beginPath(); c.rect(x, y, b.s, b.s); c.clip();
+    const vg = c.createLinearGradient(x, y, x + b.s, y + b.s);
+    if (light) { vg.addColorStop(0, '#dcbb88'); vg.addColorStop(1, '#c9a46e'); } else { vg.addColorStop(0, '#9a6a40'); vg.addColorStop(1, '#7e5232'); }
+    c.fillStyle = vg; c.fillRect(x, y, b.s, b.s);
+    c.strokeStyle = light ? 'rgba(140,95,50,0.28)' : 'rgba(50,25,10,0.35)'; c.lineWidth = 1;
+    const horiz = light; const off = rnd() * 6;
+    for (let t = -4; t < b.s + 4; t += 4 + rnd() * 3) { c.beginPath(); if (horiz) { c.moveTo(x, y + t + off * 0.2); c.bezierCurveTo(x + b.s * 0.3, y + t + 2 * Math.sin(t + off), x + b.s * 0.7, y + t - 2 * Math.cos(t), x + b.s, y + t + off * 0.2); } else { c.moveTo(x + t + off * 0.2, y); c.bezierCurveTo(x + t + 2 * Math.sin(t + off), y + b.s * 0.3, x + t - 2 * Math.cos(t), y + b.s * 0.7, x + t + off * 0.2, y + b.s); } c.stroke(); }
+    c.restore();
+  }
+  // the light fillet between squares, and a dark line inside it
+  c.strokeStyle = '#f0dfb8'; c.lineWidth = 2.2;
+  for (let k = 0; k <= 8; k++) { c.beginPath(); c.moveTo(m + k * b.s, m); c.lineTo(m + k * b.s, m + 8 * b.s); c.stroke(); c.beginPath(); c.moveTo(m, m + k * b.s); c.lineTo(m + 8 * b.s, m + k * b.s); c.stroke(); }
+  c.strokeStyle = 'rgba(60,35,20,0.45)'; c.lineWidth = 0.7;
+  for (let k = 0; k <= 8; k++) { c.beginPath(); c.moveTo(m + k * b.s + 1.6, m); c.lineTo(m + k * b.s + 1.6, m + 8 * b.s); c.stroke(); c.beginPath(); c.moveTo(m, m + k * b.s + 1.6); c.lineTo(m + 8 * b.s, m + k * b.s + 1.6); c.stroke(); }
+  // four brass studs marking the centre square
+  for (const [r, k] of [[2, 2], [2, 6], [6, 2], [6, 6]]) stud(c, m + k * b.s, m + r * b.s, 5);
+  boardCache = { cv, x: b.x - m, y: b.y - m, w };
+}
+function stud(c, x, y, r) {
+  const g = c.createRadialGradient(x - r * 0.4, y - r * 0.4, 0.5, x, y, r); g.addColorStop(0, '#fff2c0'); g.addColorStop(0.5, '#d9a740'); g.addColorStop(1, '#6e4a14');
+  c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = g; c.fill(); c.strokeStyle = 'rgba(40,25,5,0.6)'; c.lineWidth = 0.8; c.stroke();
+}
+// A piece: a thick disc, polished brass (1) or veined ivory (2), lit from the upper left. sy squashes
+// it vertically (a piece turning over is drawn edge-on halfway).
+function piece(x, y, p, r, sy = 1, alpha = 1) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y);
+  // shadow on the board
+  ctx.beginPath(); ctx.ellipse(r * 0.12, r * 0.18, r * 0.98, r * 0.98 * Math.max(sy, 0.25), 0, 0, Math.PI * 2); ctx.fillStyle = 'rgba(30,15,5,0.35)'; ctx.fill();
+  ctx.scale(1, Math.max(0.04, sy));
+  // the edge (thickness), darker, under the face
+  ctx.beginPath(); ctx.arc(0, r * 0.08, r, 0, Math.PI * 2); ctx.fillStyle = p === 1 ? '#6b4a12' : '#a99a7c'; ctx.fill();
+  const g = ctx.createRadialGradient(-r * 0.38, -r * 0.42, r * 0.05, 0, 0, r);
+  if (p === 1) { g.addColorStop(0, '#fff1bd'); g.addColorStop(0.3, '#e8c25a'); g.addColorStop(0.75, '#b8862f'); g.addColorStop(1, '#7a5518'); }
+  else { g.addColorStop(0, '#fffdf5'); g.addColorStop(0.45, '#f1e8d4'); g.addColorStop(1, '#cdbf9f'); }
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  ctx.save(); ctx.clip();
+  if (p === 1) { // turned rings in the brass
+    ctx.strokeStyle = 'rgba(110,70,10,0.35)'; ctx.lineWidth = 1; for (const k of [0.38, 0.62, 0.8]) { ctx.beginPath(); ctx.arc(0, 0, r * k, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,245,210,0.55)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r * 0.7, Math.PI * 1.05, Math.PI * 1.45); ctx.stroke();
+  } else { // the grain of ivory: fine curved veins
+    ctx.strokeStyle = 'rgba(150,130,95,0.28)'; ctx.lineWidth = 0.9;
+    for (let k = -3; k <= 3; k++) { ctx.beginPath(); ctx.moveTo(-r, k * r * 0.26); ctx.bezierCurveTo(-r * 0.3, k * r * 0.26 - r * 0.15, r * 0.3, k * r * 0.26 + r * 0.15, r, k * r * 0.26); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(120,100,70,0.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, 0, r * 0.74, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.strokeStyle = p === 1 ? 'rgba(80,50,10,0.7)' : 'rgba(120,105,80,0.7)'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.restore();
+}
+// A piece on square i, turning if its animation is running.
+function drawSquarePiece(i, p) {
+  const [x, y] = center(i), r = BX().s * 0.4, a = state.anim[i];
+  if (a && state.t < a.t + tune.flip_time) {
+    const k = Math.max(0, (state.t - a.t) / tune.flip_time);
+    if (a.from === 0) { const s = 0.6 + 0.4 * Math.min(1, k * 1.6); piece(x, y - (1 - Math.min(1, k * 1.6)) * 10, p, r * s, 1, Math.min(1, k * 2)); return; }
+    const sy = Math.abs(Math.cos(Math.PI * k)), shown = k < 0.5 ? a.from : a.to;
+    piece(x, y - Math.sin(Math.PI * k) * 8, shown, r, sy); return;
+  }
+  piece(x, y, p, r);
+}
+function drawBoard(board, live) {
+  if (!boardCache) buildBoard();
+  ctx.save(); if (!CHEAP) { ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 10; }
+  ctx.drawImage(boardCache.cv, boardCache.x, boardCache.y, boardCache.w, boardCache.w); ctx.restore();
+  const g = state.g, b = BX();
+  for (let i = 0; i < 64; i++) if (board[i]) drawSquarePiece(i, board[i]);
+  if (!live) return;
+  // the last move: a thin gilt ring on its square
+  const last = [...g.history].reverse().find(h => !h.pass);
+  if (last) { const [x, y] = center(last.i); ctx.save(); ctx.strokeStyle = 'rgba(255,214,120,0.85)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, b.s * 0.46, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  if (state.phase !== 'play' || isAI(g.turn) || busy()) return;
+  // the allowed squares: a small gilt point; the one under the pointer (or the cursor) shows a
+  // ghost piece and lights the pieces it would turn
+  const ms = R.movesOf(g.board, g.turn), focus = state.keyed ? state.cur : state.hover;
+  for (const i of ms) { const [x, y] = center(i); ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,214,120,0.9)'; ctx.fill(); ctx.strokeStyle = 'rgba(70,40,10,0.6)'; ctx.lineWidth = 1; ctx.stroke(); }
+  if (ms.includes(focus)) {
+    const [x, y] = center(focus); piece(x, y, g.turn, b.s * 0.4, 1, 0.45);
+    for (const k of R.flipsOf(g.board, focus, g.turn)) { const [fx, fy] = center(k); ctx.save(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3; if (!CHEAP) { ctx.shadowColor = 'rgba(255,200,90,0.9)'; ctx.shadowBlur = 12; } ctx.beginPath(); ctx.arc(fx, fy, b.s * 0.43, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  }
+  if (state.keyed) { const cx = BX().x + (state.cur & 7) * b.s, cy = BX().y + (state.cur >> 3) * b.s; ctx.save(); ctx.setLineDash([6, 5]); ctx.lineDashOffset = -state.t * 18; ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2.5; ctx.strokeRect(cx + 3, cy + 3, b.s - 6, b.s - 6); ctx.restore(); }
+}
+function fmtClock(s) { const m = Math.floor(s / 60), r = Math.floor(s % 60); return `${m}:${String(r).padStart(2, '0')}`; }
+function drawPanel() {
+  const g = state.g, x = PANEL.x, w = PANEL.w, rev = state.review >= 0;
+  text('Le Cabinet de stratégie', x, 28, 15, '#d9c29a', 'left', 700);
+  text(TITLE, x, 62, 32, '#f6efdf', 'left', 700, SERIF);
+  paperCard(x, 96, w, 240, 12, PAPER, 4);
+  text(`Partie n° ${state.num}`, x + 18, 124, 20, INK, 'left', 700, SERIF);
+  text(state.mode === 'ai' ? `Contre l'ordinateur · ${R.LEVELS[state.level]}` : 'À deux sur cet écran', x + 18, 150, 14, MUTED, 'left', 700);
+  const board = rev ? boardAfter(state.review) : g.board;
+  for (const p of [1, 2]) {
+    const y = 192 + (p - 1) * 56, active = !rev && state.phase === 'play' && g.turn === p;
+    if (active) { rrect(x + 8, y - 24, w - 16, 48, 8); ctx.fillStyle = '#fff3bf'; ctx.fill(); ctx.strokeStyle = '#b8862f'; ctx.lineWidth = 2; ctx.stroke(); }
+    piece(x + 36, y, p, 15);
+    text(`${COLOR_UP[p]} · ${nameOf(p)}`, x + 62, y - 7, 16, INK, 'left', 700, SERIF);
+    text(active ? (isAI(p) ? 'réfléchit…' : 'à toi de jouer') : '', x + 62, y + 12, 13, MUTED, 'left', 700);
+    if (state.clocked) text(fmtClock(state.clock[p]), x + w - 64, y + 12, 15, state.clock[p] < 30 ? BRICK : MUTED, 'right', 700);
+    text(String(R.count(board, p)), x + w - 22, y, 28, INK, 'right', 700, SERIF);
+  }
+  text(state.mode === 'ai' ? `Parties gagnées · ${R.LEVELS[state.level]} : ${winsAt(state.level).length}` : `Joueur 1 : ${saved.duo.j1} · Joueur 2 : ${saved.duo.j2} · nulles : ${saved.duo.draw}`, x + 18, 312, 14, MUTED, 'left', 700);
+  if (rev) {
+    paperCard(x, 352, w, 170, 12, PAPER, 3);
+    text('Revoir la partie', x + 18, 380, 19, INK, 'left', 700, SERIF);
+    const h = g.history[state.review - 1];
+    text(state.review === 0 ? 'Le départ' : `Coup ${state.review} sur ${g.history.length}`, x + 18, 412, 15, MUTED, 'left', 700);
+    text(!h ? 'Les quatre pions en croix.' : h.pass ? `${COLOR_UP[h.p]} passe.` : `${COLOR_UP[h.p]} joue ${h.i !== undefined ? sqName(h.i) : ''} et retourne ${h.flips.length}.`, x + 18, 440, 15, INK, 'left', 700);
+    text('← → pour avancer ou reculer', x + 18, 492, 13, MUTED, 'left', 600);
+    button(BTN.prev, PAPER, state.review > 0); button(BTN.done, '#d3f9d8'); button(BTN.next, PAPER, state.review < g.history.length);
+    button(BTN.again); button(BTN.menu);
+    return;
+  }
+  const mine = state.phase === 'play' && !busy() && state.undo.length > 0;
+  button(BTN.undo, PAPER, mine); button(BTN.again); button(BTN.rules); button(BTN.menu);
+  if (state.phase === 'over') button(BTN.review, '#d3f9d8');
+  text('Touche une case marquée d\'un point :', x, 568, 14, '#d9c29a', 'left', 600);
+  text('les pions encadrés se retournent.', x, 590, 14, '#d9c29a', 'left', 600);
+  text('Clavier : flèches et Entrée · Retour arrière', x, 622, 14, '#d9c29a', 'left', 600);
+  text('pour reprendre un coup · M coupe le son', x, 644, 14, '#d9c29a', 'left', 600);
+}
+function drawStrip() {
+  const w = 860, x = 20, g = state.g;
+  paperCard(x, 12, w, 34, 8, '#efe4cc', 2);
+  let msg;
+  if (state.review >= 0) msg = 'La partie rejouée coup par coup : ◀ et ▶, ou les flèches.';
+  else if (state.note && state.noteT < 5) msg = state.note;
+  else if (state.phase === 'over') msg = 'Partie finie.';
+  else if (isAI(g.turn)) msg = 'L\'ordinateur réfléchit…';
+  else if (state.mode === 'duo') msg = `${nameOf(g.turn)}, ${COLOR[g.turn]} : pose ton pion pour encadrer des pions ${COLOR[R.other(g.turn)]}.`;
+  else msg = `Pose ton pion pour encadrer en ligne droite des pions ${COLOR[R.other(g.turn)]} : ils se retournent.`;
+  text(msg, x + w / 2, 29, msg.length > 100 ? 13.5 : 15, msg === state.note ? BRICK : INK, 'center', 700);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawRoom(); drawStrip();
+  const rev = state.review >= 0;
+  drawBoard(rev ? boardAfter(state.review) : state.g.board, !rev);
+  if (rev && state.review > 0) { const h = state.g.history[state.review - 1]; if (h && !h.pass) { const [x, y] = center(h.i); ctx.save(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, BX().s * 0.46, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); } }
+  if (rev) Object.assign(BTN.again, { x: 930, y: 600 }), Object.assign(BTN.menu, { y: 600 }); // under the review controls
+  else Object.assign(BTN.again, { x: 1100, y: 352 }), Object.assign(BTN.menu, { y: 412 });
+  drawPanel();
+  if (state.phase === 'over' && state.endT > tune.end_delay && !rev) drawEnd();
+  if (state.showRules) drawRules();
+}
+function drawEnd() {
+  const r = state.result, w = r.w;
+  ctx.fillStyle = 'rgba(15,8,4,0.4)'; ctx.fillRect(0, 0, 905, H);
+  paperCard(232, 230, 464, 270, 18, PAPER, 8);
+  const title = w === 0 ? 'Égalité !' : state.mode === 'ai' ? (w === state.human ? 'Tu as gagné !' : 'L\'ordinateur gagne') : `${nameOf(w)} gagne, avec le ${COLOR[w]} !`;
+  text(title, 464, 274, 28, INK, 'center', 700, SERIF);
+  text(r.reason === 'time' ? 'La pendule est tombée.' : 'Plus personne ne peut jouer.', 464, 310, 15, MUTED, 'center', 700);
+  piece(346, 360, 1, 20); text(String(r.a), 378, 360, 28, INK, 'left', 700, SERIF);
+  text('contre', 464, 360, 15, MUTED, 'center', 700);
+  piece(582, 360, 2, 20); text(String(r.b), 550, 360, 28, INK, 'right', 700, SERIF);
+  text(state.mode === 'ai' ? `Parties gagnées contre ${R.LEVELS[state.level]} : ${winsAt(state.level).length}` : `Joueur 1 : ${saved.duo.j1} · Joueur 2 : ${saved.duo.j2} · nulles : ${saved.duo.draw}`, 464, 398, 15, INK, 'center', 700);
+  button(BTN.endReview); button(BTN.endAgain, '#d3f9d8');
+}
+// A small board of n×n squares for the rules page, with pieces given as {square: colour}.
+function miniBoard(x, y, s, n, pieces, marks = {}, rows = n) {
+  for (let r = 0; r < rows; r++) for (let k = 0; k < n; k++) { ctx.fillStyle = (r + k) % 2 ? '#8e6038' : '#d3b07c'; ctx.fillRect(x + k * s, y + r * s, s, s); }
+  ctx.strokeStyle = '#f0dfb8'; ctx.lineWidth = 1.4; for (let k = 0; k <= n; k++) { ctx.beginPath(); ctx.moveTo(x + k * s, y); ctx.lineTo(x + k * s, y + rows * s); ctx.stroke(); } for (let k = 0; k <= rows; k++) { ctx.beginPath(); ctx.moveTo(x, y + k * s); ctx.lineTo(x + n * s, y + k * s); ctx.stroke(); }
+  for (const key in pieces) { const r = Math.floor(key / n), k = key % n; piece(x + (k + 0.5) * s, y + (r + 0.5) * s, pieces[key], s * 0.4); }
+  for (const key in marks) { const r = Math.floor(key / n), k = key % n, cx = x + (k + 0.5) * s, cy = y + (r + 0.5) * s; if (marks[key] === 'dot') { ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fillStyle = '#e8b04a'; ctx.fill(); } else { ctx.save(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, s * 0.44, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); } }
+}
+function drawRules() {
+  ctx.fillStyle = 'rgba(10,5,2,0.6)'; ctx.fillRect(0, 0, W, H);
+  paperCard(120, 50, 1040, 640, 18, PAPER, 8);
+  text('Les règles du Reversi', 640, 92, 30, INK, 'center', 700, SERIF);
+  const panels = [
+    ['Le départ', 'Quatre pions en croix au centre. Le laiton commence ; on joue chacun son tour.', () => miniBoard(205, 126, 30, 4, { 5: 2, 6: 1, 9: 1, 10: 2 })],
+    ['Encadrer', 'Pose ton pion pour enfermer en ligne droite des pions de l\'autre, entre lui et un de tes pions : ils se retournent tous.', () => { miniBoard(440, 150, 30, 5, { 5: 1, 6: 2, 7: 2 }, { 8: 'dot', 6: 'ring', 7: 'ring' }, 3); }],
+    ['Huit directions', 'En ligne, en colonne ou en diagonale, toutes les lignes encadrées d\'un coup se retournent. Un coup qui ne retourne rien est interdit.', () => miniBoard(675, 126, 30, 4, { 1: 1, 5: 2, 10: 2, 11: 1, 6: 2, 3: 1 }, { 9: 'dot', 5: 'ring', 10: 'ring', 6: 'ring' })],
+    ['Passer et gagner', 'Si tu ne peux pas jouer, tu passes. Quand plus personne ne peut jouer, le plus de pions gagne.', () => { piece(980, 170, 1, 24); piece(1040, 170, 2, 24); text('33 · 31', 1010, 222, 18, INK, 'center', 700, SERIF); }],
+  ];
+  panels.forEach(([t, body, pic], i) => {
+    const x = 150 + i * 250; paperCard(x, 116, 230, 450, 12, '#efe4cc', 2); pic();
+    text(t, x + 115, 270, 19, INK, 'center', 700, SERIF);
+    wrapText(body, x + 16, 304, 198, 15, INK, 600);
+  });
+  text('Les coins ne se retournent jamais : ils valent cher. Retour reprend un coup. Pendule au menu, sans par défaut.', 640, 590, 14.5, MUTED, 'center', 700);
+  button(BTN.close, '#d3f9d8');
+}
+function drawMenu() {
+  ctx.setTransform(...baseTransform);
+  drawRoom();
+  text('Le Cabinet de stratégie', 330, 60, 18, '#d9c29a', 'center', 700);
+  text(TITLE, 330, 104, 44, '#f6efdf', 'center', 700, SERIF);
+  // a corner of the board with pieces, one turning
+  ctx.save(); ctx.translate(330, 390); ctx.rotate(-0.08);
+  const s = 58; for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) { ctx.fillStyle = (r + k) % 2 ? '#8e6038' : '#d3b07c'; ctx.fillRect(-2 * s + k * s, -2 * s + r * s, s, s); }
+  ctx.strokeStyle = '#f0dfb8'; ctx.lineWidth = 2; for (let k = 0; k <= 4; k++) { ctx.beginPath(); ctx.moveTo(-2 * s + k * s, -2 * s); ctx.lineTo(-2 * s + k * s, 2 * s); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-2 * s, -2 * s + k * s); ctx.lineTo(2 * s, -2 * s + k * s); ctx.stroke(); }
+  ctx.strokeStyle = LEATHER; ctx.lineWidth = 16; ctx.strokeRect(-2 * s - 8, -2 * s - 8, 4 * s + 16, 4 * s + 16); ctx.strokeStyle = GILT; ctx.lineWidth = 1.4; ctx.strokeRect(-2 * s - 12, -2 * s - 12, 4 * s + 24, 4 * s + 24);
+  const at = (r, k) => [-2 * s + (k + 0.5) * s, -2 * s + (r + 0.5) * s];
+  [[0, 0, 1], [0, 1, 1], [1, 1, 2], [1, 2, 1], [2, 1, 2], [2, 2, 2], [3, 3, 1], [0, 3, 2]].forEach(([r, k, p]) => { const [x, y] = at(r, k); piece(x, y, p, s * 0.4); });
+  { const [x, y] = at(1, 0), k = (Math.sin(state.t * 2) + 1) / 2; piece(x, y - 6, k < 0.5 ? 2 : 1, s * 0.4, Math.abs(Math.cos(Math.PI * k))); }
+  ctx.restore();
+  paperCard(704, 104, 552, 560, 16, PAPER, 4);
+  text('Comment jouer ?', 724, 140, 24, INK, 'left', 700, SERIF);
+  const on = (b, yes, en = true) => { button(b, yes ? '#fff3bf' : PAPER, en); if (yes && en) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 9); ctx.strokeStyle = BRICK; ctx.lineWidth = 3; ctx.stroke(); } };
+  MENU.mode.forEach(b => on(b, saved.mode === b.m));
+  text('Le niveau de l\'ordinateur', 724, 250, 16, MUTED, 'left', 700);
+  MENU.lv.forEach(b => on(b, saved.level === b.i, saved.mode === 'ai'));
+  text('La pendule', 724, 346, 16, MUTED, 'left', 700);
+  MENU.clock.forEach(b => on(Object.assign({}, b, { label: clockLabel(b.i) }), saved.clock === b.i));
+  button(MENU.play, '#d3f9d8'); button(MENU.rules);
+  text('Parties gagnées contre l\'ordinateur', 724, 580, 16, INK, 'left', 700, SERIF);
+  R.LEVELS.forEach((n, i) => text(`${n} : ${winsAt(i).length}`, 724 + i * 175, 608, 15, INK, 'left', 700));
+  text(`À deux : Joueur 1 ${saved.duo.j1} · Joueur 2 ${saved.duo.j2} · nulles ${saved.duo.draw}`, 724, 638, 14, MUTED, 'left', 700);
+  if (state.showRules) drawRules();
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawRoom();
+  text('Figures du Reversi', W / 2, 40, 30, '#f6efdf', 'center', 700, SERIF);
+  const lab = (s, x, y) => text(s, x, y, 14, '#f6efdf', 'center', 700, SERIF);
+  piece(90, 120, 1, 34); lab('Laiton', 90, 180);
+  piece(190, 120, 2, 34); lab('Ivoire', 190, 180);
+  [0.15, 0.4, 0.6, 0.85].forEach((k, i) => piece(290 + i * 70, 120 - Math.sin(Math.PI * k) * 8, k < 0.5 ? 2 : 1, 26, Math.abs(Math.cos(Math.PI * k)))); lab('Un pion qui se retourne', 395, 180);
+  piece(600, 120, 1, 26, 1, 0.45); lab('Le pion fantôme', 600, 180);
+  miniBoard(680, 90, 46, 3, { 0: 1, 1: 2 }, { 2: 'dot', 1: 'ring' }); lab('Case permise, pion qui va tourner', 750, 260);
+  stud(ctx, 960, 120, 9); lab('Clou de laiton du centre', 960, 180);
+  // a corner of the real board
+  if (!boardCache) buildBoard();
+  ctx.save(); ctx.beginPath(); ctx.rect(60, 300, 380, 360); ctx.clip(); ctx.drawImage(boardCache.cv, 60, 300, boardCache.w, boardCache.w); ctx.restore();
+  lab('Le plateau : marqueterie, cuir vert et filet doré', 250, 680);
+  const save0 = state.g, c0 = state.clocked, k0 = state.clock; state.g = R.newGame(); state.clocked = true; state.clock = [0, 272, 41];
+  ctx.save(); ctx.translate(-470, 214); drawPanelCard(); ctx.restore(); state.g = save0; state.clocked = c0; state.clock = k0;
+  lab('Le compte des pions et la pendule', 625, 680);
+}
+function drawPanelCard() { // the score card of the panel alone (for the figures)
+  const x = PANEL.x, w = PANEL.w; paperCard(x, 96, w, 240, 12, PAPER, 4);
+  for (const p of [1, 2]) { const y = 192 + (p - 1) * 56; piece(x + 36, y, p, 15); text(COLOR_UP[p], x + 62, y - 7, 16, INK, 'left', 700, SERIF); text(fmtClock(state.clock[p]), x + w - 64, y + 12, 15, state.clock[p] < 60 ? BRICK : MUTED, 'right', 700); text(String(R.count(state.g.board, p)), x + w - 22, y, 28, INK, 'right', 700, SERIF); }
+  text('Partie n° 1', x + 18, 124, 20, INK, 'left', 700, SERIF);
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  if (hit.size && [...hit].some(k => k.startsWith('Arrow') || k === 'Enter')) state.keyed = true;
+  if (pointer.some(e => e.kind === 'move')) state.keyed = false;
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, '#d9c9a3', 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+addEventListener('resize', fit); fit();
+reset();
+if (['0', '1', '2'].includes(params.get('level'))) saved.level = Number(params.get('level'));
+if (['ai', 'duo'].includes(params.get('mode'))) saved.mode = params.get('mode');
+if (['0', '1', '2'].includes(params.get('clock'))) saved.clock = Number(params.get('clock'));
+scene = params.get('scene') || 'title';
+if (!params.get('scene') && !saved.seen) { saved.seen = true; saved.mode = 'ai'; saved.level = 0; save(); scene = 'play'; } // the very first visit opens on a game against the Débutant
+startGame();
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

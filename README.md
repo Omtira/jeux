@@ -1,6 +1,6 @@
 # Jeux
 
-26 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur et 6 jeux de cartes.
+27 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur, 6 jeux de cartes et 1 duel de stratégie, à deux ou contre l'ordinateur.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -64,6 +64,14 @@ Des jeux de cartes pour adultes, sur un feutre vert avec des cartes gravées à 
 | <img src="img/la-pyramide.png" width="160" alt=""> | [La Pyramide](https://omtira.github.io/jeux/la-pyramide/) | Démonte une pyramide de cartes gravées deux par deux : chaque paire qui fait 13 s'en va, le Roi part seul, et la pioche ne se retourne que trois fois. 284 donnes toutes prouvées gagnables. | Souris, doigt ou clavier · adultes |
 | <img src="img/le-huit-americain.png" width="160" alt=""> | [Le Huit américain](https://omtira.github.io/jeux/le-huit-americain/) | Vide ta main avant les autres : même couleur, même valeur, et le 8 qui va sur tout et change la couleur. Contre 1 à 3 ordinateurs, Débutant, Malin ou Expert. | Souris, doigt ou clavier · adultes |
 | <img src="img/le-rami.png" width="160" alt=""> | [Le Rami](https://omtira.github.io/jeux/le-rami/) | Range tes 13 cartes en suites et en brelans, ouvre à 51 points, complète les combinaisons du feutre et reprends les jokers. Contre Léon, Débutant, Malin ou Expert. | Souris, doigt ou clavier · adultes |
+
+## Cabinet de stratégie
+
+Des grands jeux de duel sans hasard caché, pour adultes, dans un cabinet de jeux en marqueterie et laiton. On joue à deux sur le même écran ou contre l'ordinateur à trois niveaux (Débutant, Malin, Expert), prouvés différents par un tournoi, avec un retour d'un coup, la partie rejouée coup par coup et une pendule facultative.
+
+| | Jeu | Le principe | Commandes |
+|---|---|---|---|
+| <img src="img/le-reversi.png" width="160" alt=""> | [Le Reversi](https://omtira.github.io/jeux/le-reversi/) | Pose tes pions de laiton pour encadrer ceux d'ivoire et les retourner, tiens les coins, finis avec le plus de pions. À deux sur le même écran ou contre l'ordinateur, Débutant, Malin ou Expert. | Souris, doigt ou clavier · adultes |
 
 ## Bon à savoir
 
