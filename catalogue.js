@@ -347,4 +347,16 @@ window.CATALOGUE = [
     etoilesCle: 'le-tablut-stars',
     etoilesMot: ['partie gagnée', 'parties gagnées'],
   },
+  {
+    titre: 'Le Jacquet',
+    dossier: 'le-jacquet',
+    image: 'img/le-jacquet.png',
+    pitch: 'Lance les dés gravés et mène tes quinze dames de laiton tout autour de la table, en barrant la route aux dames d\'ivoire, puis sors-les avant elles. Ici on ne frappe jamais. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Duel', 'Jeu de dés', 'À deux ou contre l\'ordinateur'],
+    ajoute: '2026-12-03',
+    rubrique: 'Cabinet de stratégie',
+    etoilesCle: 'le-jacquet-stars',
+    etoilesMot: ['partie gagnée', 'parties gagnées'],
+  },
 ];

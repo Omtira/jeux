@@ -1,0 +1,737 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les adultes prennent-ils plaisir à un jeu de dés où les choix de placement comptent autant que la chance ? -->
+<!-- Date: 2026-12-03 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Jacquet</title>
+<meta name="description" content="Lance les dés gravés et mène tes quinze dames de laiton tout autour de la table, en barrant la route aux dames d'ivoire, puis sors-les avant elles. Ici on ne frappe jamais. À deux ou contre l'ordinateur.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Le Jacquet">
+<meta property="og:description" content="Lance les dés gravés et mène tes quinze dames de laiton tout autour de la table, en barrant la route aux dames d'ivoire, puis sors-les avant elles. Ici on ne frappe jamais. À deux ou contre l'ordinateur.">
+<meta property="og:url" content="https://omtira.github.io/jeux/le-jacquet/">
+<meta property="og:image" content="https://omtira.github.io/jeux/le-jacquet/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Le Jacquet">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/le-jacquet/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #2a1a10; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #3a2a1c;
+    background: #f6efdf; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #8a6a48;
+  }
+  #back:hover { background: #fffaf0; }
+  #back:focus-visible { outline: 3px solid #e8b04a; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="rules.js"></script>
+<script>
+'use strict';
+// Le Jacquet: the French race game with two dice, for two on one screen or against the computer at three levels, in a games cabinet of marquetry and brass.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Le Jacquet';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed; // the game has no gameplay randomness: each deal is a numbered, proven shuffle (rules.js)
+function rng() { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+let fxSeed = 73;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const R = window.JACQUET;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0], ratio = 1;
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0]; ratio = r; boardCache = null;
+}
+const INK = '#2a2320', BRICK = '#a8322a', IVORY = '#f6efdf', PAPER = '#f6efdf', MUTED = '#6e5a45', GOLD = '#e8b04a', FELT = '#235c41';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r, c = ctx) {
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 10; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.stroke();
+}
+function wrapText(s, x, y, maxW, size, color = INK, weight = 700, font = FONT) { // left-aligned lines; returns the next line's y
+  ctx.font = `${weight} ${size}px ${font}`; let line = '', yy = y;
+  for (const w of s.split(' ')) { if (line && ctx.measureText(line + ' ' + w).width > maxW) { text(line, x, yy, size, color, 'left', weight, font); line = w; yy += size + 7; } else line = (line + ' ' + w).trim(); }
+  text(line, x, yy, size, color, 'left', weight, font); return yy + size + 10;
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('pointerup', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: cards on felt ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function swish(freq, vol, len = 0.08) { // filtered noise: a card sliding on felt
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  dice() { for (let k = 0; k < 6; k++) { swish(3000 - k * 200, 0.25, 0.03); tone(1200 + (k % 3) * 300, 0.03, 'square', 0.02, k * 0.07); } }, // two dice tumbling on leather
+  place() { swish(900, 0.4, 0.06); tone(300, 0.1, 'sine', 0.05, 0.05); }, // a dame set down
+  off() { swish(1400, 0.4, 0.05); tone(523, 0.12, 'triangle', 0.05, 0.05); tone(784, 0.15, 'triangle', 0.05, 0.12); }, // a dame borne off
+  no() { tone(196, 0.14, 'sine', 0.08); },
+  undo() { swish(1800, 0.3, 0.06); },
+  lose() { [523, 466, 392].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, i * 0.16)); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.09, i * 0.12)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+
+
+
+// ---- Saved progress ------------------------------------------------------------------------------------
+let saved = { w0: [], w1: [], w2: [], duo: { j1: 0, j2: 0 }, level: 0, mode: 'ai', clock: 0, next: 1, played: 0, seen: false };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('le-jacquet-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('le-jacquet-stars', JSON.stringify(saved)); } catch (e) {} }
+const winsAt = l => saved['w' + l];
+const COLOR = ['laiton', 'ivoire'], COLOR_UP = ['Laiton', 'Ivoire'];
+
+// ---- Layout ---------------------------------------------------------------------------------------
+// The table: points 0..11 along the bottom from right to left, 12..23 along the top from left to
+// right. Brass starts bottom right (point 0) and comes home top right; ivory starts top left and comes
+// home bottom left. Each side bears off into its tray: brass on the right, ivory on the left.
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const T = { x0: 70, mid: 440, bar: 40, x1: 850, top: 76, bottom: 688, len: 262 };
+const PW = (T.mid - T.x0) / 6;
+function colX(j) { return j < 6 ? T.x0 + (j + 0.5) * PW : T.mid + T.bar + (j - 6 + 0.5) * PW; }
+function pointGeo(pt) { // centre x, base y (on the edge), direction (+1 down from the top, -1 up from the bottom)
+  if (pt < 12) return { x: colX(11 - pt), y: T.bottom, dir: -1 };
+  return { x: colX(pt - 12), y: T.top, dir: 1 };
+}
+const TRAY = [{ x: 856, y: T.top, w: 38, h: 300 }, { x: 26, y: T.bottom - 300, w: 38, h: 300 }]; // brass's on the right (top), ivory's on the left (bottom)
+const DICE_AT = { x: 665, y: 382 }; // the dice roll on the leather track of the right half
+function stackPos(pt, i, n) { const g = pointGeo(pt), r = tune.dame_r, gap = n <= 5 ? 2 * r : Math.min(2 * r, (T.len - 2 * r) / (n - 1)); return [g.x, g.y + g.dir * (r + i * gap)]; }
+// Which point (or tray, as 'off0'/'off1') is under the pointer.
+function pointAt(p) {
+  for (let pt = 0; pt < 24; pt++) { const g = pointGeo(pt); const y0 = g.dir > 0 ? g.y : g.y - T.len; if (Math.abs(p.x - g.x) < PW / 2 && p.y >= y0 && p.y <= y0 + T.len) return pt; }
+  for (const k of [0, 1]) if (inside(p, TRAY[k])) return 'off' + k;
+  return -1;
+}
+const PANEL = { x: 930, w: 330 };
+const BTN = {
+  roll: { x: 930, y: 352, w: 330, h: 56, label: 'Lancer les dés' },
+  undo: { x: 930, y: 418, w: 160, h: 48, label: 'Retour' }, again: { x: 1100, y: 418, w: 160, h: 48, label: 'Nouvelle partie' },
+  rules: { x: 930, y: 474, w: 160, h: 48, label: 'Les règles' }, menu: { x: 1100, y: 474, w: 160, h: 48, label: 'Menu' },
+  review: { x: 930, y: 530, w: 330, h: 48, label: 'Revoir la partie' },
+  close: { x: 540, y: 612, w: 200, h: 54, label: 'J\'ai compris' },
+  endReview: { x: 548, y: 14, w: 160, h: 40, label: 'Revoir la partie' }, endAgain: { x: 716, y: 14, w: 156, h: 40, label: 'Nouvelle partie' },
+  prev: { x: 930, y: 540, w: 100, h: 50, label: '◀' }, next: { x: 1160, y: 540, w: 100, h: 50, label: '▶' }, done: { x: 1040, y: 540, w: 110, h: 50, label: 'Fin' },
+};
+const MENU = {
+  mode: [['ai', 'Contre l\'ordinateur'], ['duo', 'À deux sur cet écran']].map(([m, label], i) => ({ m, x: 724 + i * 262, y: 172, w: 250, h: 50, label })),
+  lv: [0, 1, 2].map(i => ({ i, x: 724 + i * 175, y: 270, w: 162, h: 48, label: R.LEVELS[i] })),
+  clock: [0, 1, 2].map(i => ({ i, x: 724 + i * 175, y: 366, w: 162, h: 46, label: '' })),
+  play: { x: 724, y: 432, w: 512, h: 60, label: 'Jouer' },
+  rules: { x: 724, y: 504, w: 512, h: 46, label: 'Les règles' },
+};
+const clockLabel = i => (i === 0 ? 'Sans pendule' : `${i === 1 ? tune.clock_short : tune.clock_long} min chacun`);
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+let boardCache = null;
+let diceRng = null; // the dice of this game: a seeded stream, so a game can be replayed
+function seeded(s) { let x = s | 0; return () => { x = (x + 0x6D2B79F5) | 0; let t = Math.imul(x ^ (x >>> 15), x | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const die = () => 1 + Math.floor(diceRng() * 6);
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, g: R.newGame(), num: 0, mode: 'ai', level: 0, human: 0, phase: 'opening', aiT: 0, ai: false, note: '', noteT: 0, endT: 0, showRules: false, hover: -1, sel: -1, keyed: false, cur: 0, anim: null, animEnd: 0, rollT: -9, shown: [1, 1], opening: null, undo: [], review: -1, clock: [0, 0], clocked: false, result: null, duoSwap: false, passT: -1 };
+}
+// A new game: the dice come from the game's number; an opening roll, one die each, says who starts.
+function startGame() {
+  const n = Number(params.get('game')) || saved.next;
+  state.num = n; state.mode = saved.mode; state.level = saved.level;
+  if (!params.get('game')) { saved.next++; save(); }
+  diceRng = seeded(n * 7919 + 17);
+  state.g = R.newGame();
+  Object.assign(state, { phase: 'opening', aiT: 0, note: '', noteT: 0, endT: 0, hover: -1, sel: -1, cur: 0, anim: null, animEnd: 0, undo: [], review: -1, result: null, passT: -1 });
+  state.duoSwap = state.mode === 'duo' && n % 2 === 0; // Joueur 1 plays brass on odd games, ivory on even ones
+  const mins = saved.clock === 1 ? tune.clock_short : saved.clock === 2 ? tune.clock_long : 0;
+  state.clocked = mins > 0; state.clock = [mins * 60, mins * 60];
+  let a = die(), b = die(); while (a === b) { a = die(); b = die(); }
+  state.opening = [a, b]; state.shown = [a, b]; state.rollT = state.t; sfx.dice();
+  state.g.turn = a > b ? 0 : 1;
+  events.push({ type: 'game', num: n, mode: state.mode, level: R.LEVELS[state.level], opening: [a, b] });
+}
+const isAI = p => state.mode === 'ai' && p !== state.human;
+const nameOf = p => (state.mode === 'ai' ? (p === state.human ? 'Toi' : 'L\'ordinateur') : (p === 0) !== !!state.duoSwap ? 'Joueur 1' : 'Joueur 2');
+function say(s) { state.note = s; state.noteT = 0; }
+const busy = () => state.t < state.animEnd || state.t < state.rollT + tune.roll_time;
+// The opening roll settled: the higher die starts and plays both dice.
+function afterOpening() {
+  const [a, b] = state.opening, p = state.g.turn;
+  say(`${nameOf(0)} : ${a}, ${nameOf(1)} : ${b}. ${nameOf(p) === 'Toi' ? 'Tu commences' : nameOf(p) + ' commence'} avec ${a} et ${b}.`);
+  state.phase = 'move'; R.roll(state.g, a, b); afterRoll();
+}
+function doRoll() {
+  const g = state.g, a = die(), b = die();
+  state.shown = [a, b]; state.rollT = state.t; sfx.dice();
+  R.roll(g, a, b); state.phase = 'move'; state.undo = []; afterRoll();
+  events.push({ type: 'roll', who: g.turn, dice: [a, b] });
+}
+function afterRoll() {
+  const g = state.g;
+  if (!g.plays[0].length) { state.passT = state.t + tune.roll_time; say(`${g.rolled[0]} et ${g.rolled[1]} : ${nameOf(g.turn) === 'Toi' ? 'tu ne peux' : nameOf(g.turn) + ' ne peut'} rien jouer.`); }
+}
+function finishTurn() {
+  const g = state.g, p = g.turn, used = g.done.length, had = g.rolled[0] === g.rolled[1] ? 4 : 2;
+  if (used && used < had && !g.over) say(`${used === 1 ? 'Un seul dé' : used + ' dés sur ' + had} ${used === 1 ? 'se jouait' : 'se jouaient'} : le reste est perdu.`);
+  R.endTurn(g); state.sel = -1; state.undo = []; state.passT = -1;
+  if (g.over) finish('off'); else state.phase = 'roll';
+}
+// One step: a dame of the side to move goes forward by one die; it slides to its point.
+function doStep(from, d) {
+  const g = state.g, p = g.turn, before = R.clone(g);
+  if (!isAI(p)) state.undo.push(before);
+  const to = R.step(g, from, d);
+  state.anim = { p, from: R.point(p, from), to: to === R.OFF ? 'off' + p : R.point(p, to), t: state.t };
+  state.animEnd = state.t + tune.slide_time; state.sel = -1;
+  to === R.OFF ? sfx.off() : sfx.place();
+  events.push({ type: 'step', who: p, from, die: d, to });
+  if (g.over) finishTurn(); // the fifteenth dame is off: the game ends at once
+}
+function finish(reason, loser) {
+  const g = state.g; state.phase = 'over'; state.endT = 0; saved.played++;
+  const w = reason === 'time' ? 1 - loser : g.winner;
+  state.result = { w, reason, left: 15 - g.c[1 - w][R.OFF] };
+  if (state.mode === 'ai') { if (w === state.human) { winsAt(state.level).push(state.num); sfx.win(); } else sfx.lose(); }
+  else { saved.duo[nameOf(w) === 'Joueur 1' ? 'j1' : 'j2']++; sfx.win(); }
+  save(); state.score = saved.w0.length + saved.w1.length + saved.w2.length;
+  events.push({ type: 'end', winner: w, reason });
+}
+const mineNow = () => state.phase === 'move' && !isAI(state.g.turn) && !busy() && !state.showRules && state.review < 0 && state.passT < 0;
+// The steps the person may take now from the point pt (their own point), with where each lands.
+function stepsFrom(pt) {
+  const g = state.g, p = g.turn, from = R.posOf(p, pt);
+  return R.nextSteps(g).filter(s => s[0] === from).map(([f, d]) => ({ f, d, to: R.dest(g.c, p, f, d) }));
+}
+function humanAt(t) {
+  if (!mineNow() || t === -1) return;
+  const g = state.g, p = g.turn;
+  // a destination of the chosen dame first (even onto a point of your own dames), then choosing a dame
+  if (state.sel >= 0 && t !== state.sel) {
+    const opts = stepsFrom(state.sel), hitOpt = opts.filter(o => (o.to === R.OFF ? 'off' + p : R.point(p, o.to)) === t);
+    if (hitOpt.length) { const o = hitOpt.sort((a, b) => a.d - b.d)[0]; doStep(o.f, o.d); return; }
+  }
+  if (typeof t === 'number' && g.c[p][R.posOf(p, t)] && stepsFrom(t).length) { state.sel = state.sel === t ? -1 : t; sfx.tap(); return; }
+  sfx.no();
+  if (typeof t === 'number' && g.c[p][R.posOf(p, t)]) say('Cette dame ne peut pas bouger avec ces dés.');
+  else if (typeof t === 'number' && g.c[1 - p][R.posOf(1 - p, t)]) say('Cette flèche est tenue par l\'autre : elle est fermée.');
+  else say(state.sel >= 0 ? 'Touche une flèche allumée.' : `Touche d'abord une de tes dames (${COLOR[p]}) qui peut bouger.`);
+}
+function undo() {
+  if (state.phase !== 'move' || busy() || !state.undo.length) { sfx.no(); say(state.undo.length ? '' : 'Rien à reprendre dans ce tour.'); return; }
+  state.g = state.undo.pop(); state.anim = null; state.sel = -1; sfx.undo(); say('Dame reprise.');
+}
+// The position after the first k turns, for the review.
+function boardAfter(k) { const g = R.newGame(); g.turn = state.g.history.length ? state.g.history[0].p : 0; for (const h of state.g.history.slice(0, k)) { R.roll(g, h.rolled[0], h.rolled[1]); R.playAll(g, h.steps); } return g.c; }
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        const m = MENU.mode.find(b => inside(ev, b)), l = MENU.lv.find(b => inside(ev, b)), c = MENU.clock.find(b => inside(ev, b));
+        if (m) { saved.mode = m.m; save(); sfx.tap(); }
+        else if (l && saved.mode === 'ai') { saved.level = l.i; save(); sfx.tap(); }
+        else if (c) { saved.clock = c.i; save(); sfx.tap(); }
+        else if (inside(ev, MENU.play)) { startGame(); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.rules)) { state.showRules = true; sfx.tap(); }
+      }
+      if (pressed('Enter') || pressed('Space')) { startGame(); scene = 'play'; }
+    },
+    draw() { drawMenu(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt; state.noteT += dt;
+      const g = state.g;
+      if (state.phase === 'over') state.endT += dt;
+      if (state.phase === 'opening' && !busy()) afterOpening();
+      if (state.clocked && (state.phase === 'roll' || state.phase === 'move') && !busy() && !state.showRules) {
+        state.clock[g.turn] = Math.max(0, state.clock[g.turn] - dt);
+        if (state.clock[g.turn] === 0) { say(`${nameOf(g.turn)} n'a plus de temps.`); finish('time', g.turn); }
+      }
+      // nothing to play: the turn passes after a moment; every die played: the turn ends (the
+      // person confirms with the dice button, so a step can still be taken back)
+      if (state.passT >= 0 && state.t >= state.passT + tune.pass_time) finishTurn();
+      state.ai = (state.phase === 'roll' || state.phase === 'move') && isAI(g.turn);
+      if (state.ai && !busy() && !state.showRules && state.passT < 0) {
+        state.aiT += dt;
+        if (state.phase === 'roll' && state.aiT >= tune.ai_delay) { state.aiT = 0; doRoll(); if (state.passT < 0) state.aiPlan = R.MOVERS[state.level](g, rng); }
+        else if (state.phase === 'move' && state.aiT >= tune.ai_step) {
+          state.aiT = 0;
+          if (!state.aiPlan) state.aiPlan = g.plays.length === 1 ? g.plays[0] : R.MOVERS[state.level](g, rng);
+          const s = state.aiPlan[g.done.length];
+          if (s && !g.over) doStep(s[0], s[1]); else { state.aiPlan = null; finishTurn(); }
+        }
+      } else if (!state.ai) state.aiT = 0;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind === 'move') { state.hover = pointAt(ev); continue; }
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (state.review >= 0) {
+          if (inside(ev, BTN.prev)) { state.review = Math.max(0, state.review - 1); sfx.tap(); }
+          else if (inside(ev, BTN.next)) { state.review = Math.min(g.history.length, state.review + 1); sfx.tap(); }
+          else if (inside(ev, BTN.done)) { state.review = -1; sfx.tap(); }
+          else if (inside(ev, BTN.again)) { startGame(); sfx.tap(); }
+          else if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); }
+          continue;
+        }
+        if (state.phase === 'over' && state.endT > tune.end_delay) {
+          if (inside(ev, BTN.endReview) || inside(ev, BTN.review)) { state.review = 0; sfx.tap(); continue; }
+          if (inside(ev, BTN.endAgain) || inside(ev, BTN.again)) { startGame(); sfx.tap(); continue; }
+          if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); continue; }
+          if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); continue; }
+          continue;
+        }
+        if (inside(ev, BTN.roll) || Math.hypot(ev.x - DICE_AT.x, ev.y - DICE_AT.y) < 60) { diceButton(); continue; }
+        if (inside(ev, BTN.undo)) { undo(); continue; }
+        if (inside(ev, BTN.again)) { startGame(); sfx.tap(); continue; }
+        if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); continue; }
+        if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); continue; }
+        const t = pointAt(ev); if (t !== -1) humanAt(t);
+      }
+      if (scene !== 'play') return;
+      if (state.review >= 0) {
+        if (pressed('ArrowLeft')) state.review = Math.max(0, state.review - 1);
+        if (pressed('ArrowRight')) state.review = Math.min(g.history.length, state.review + 1);
+        if (pressed('Escape') || pressed('Enter')) state.review = -1;
+        return;
+      }
+      if (state.phase === 'over') { if (state.endT > tune.end_delay) { if (pressed('Enter')) startGame(); if (pressed('KeyR')) state.review = 0; } }
+      else if (!state.showRules) {
+        if (pressed('Space')) diceButton();
+        // the keyboard cursor runs over the 24 points and the trays, in the order of the person's road
+        const p = g.turn, order = [...Array(24)].map((_, k) => R.point(p, k + 1)).concat(['off' + p]);
+        const fwd = pressed('ArrowRight') || pressed('ArrowUp'), back = pressed('ArrowLeft') || pressed('ArrowDown');
+        if (fwd || back) { // the cursor moves only on an arrow (the order depends on whose turn it is)
+          let k = order.indexOf(state.cur); if (k < 0) k = 0;
+          k = (k + (fwd ? 1 : order.length - 1)) % order.length; state.cur = order[k];
+        }
+        if (pressed('Enter')) humanAt(state.cur);
+        if (pressed('Backspace')) undo();
+        if (pressed('Escape') && state.sel >= 0) { state.sel = -1; hit.delete('Escape'); }
+      }
+      if (pressed('Escape')) { if (state.showRules) state.showRules = false; else scene = 'title'; }
+    },
+    draw() { drawPlay(); },
+  },
+};
+// The dice button: roll when it is time to; end the turn once every die that can be played is.
+function diceButton() {
+  const g = state.g;
+  if (isAI(g.turn) || busy() || state.showRules) return;
+  if (state.phase === 'roll') { doRoll(); return; }
+  if (state.phase === 'move' && state.passT < 0 && R.turnDone(g)) { finishTurn(); sfx.tap(); return; }
+  if (state.phase === 'move') { sfx.no(); say('Joue d\'abord tes dés : touche une dame, puis une flèche allumée.'); }
+}
+
+function button(b, fill = PAPER, enabled = true, glow = 0) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.5;
+  if (glow) { ctx.save(); ctx.shadowColor = `rgba(255,205,110,${glow})`; ctx.shadowBlur = 22; rrect(b.x, b.y, b.w, b.h, 10); ctx.fillStyle = 'rgba(255,205,110,0.4)'; ctx.fill(); ctx.restore(); }
+  paperCard(b.x, b.y, b.w, b.h, 10, fill, enabled ? 3 : 1); ctx.restore();
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 14 ? 18 : 19, enabled ? INK : MUTED, 'center', 700);
+}
+// ---- Drawing: the games cabinet of le Reversi (the room, the brass and ivory discs) -----------------
+const WALNUT = '#3b2416', LEATHER = '#2f5a3c', GILT = '#d9b062';
+function drawRoom() {
+  // dark table wood, lit by a warm lamp from the upper left
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha = 0.18; ctx.strokeStyle = '#5a3a24'; ctx.lineWidth = 1;
+  for (let y = 6; y < H; y += 9) { ctx.beginPath(); ctx.moveTo(0, y); for (let x = 0; x <= W; x += 40) ctx.lineTo(x, y + Math.sin(x * 0.011 + y * 0.07) * 3); ctx.stroke(); }
+  ctx.restore();
+  const g = ctx.createRadialGradient(330, 140, 40, 420, 300, 900);
+  g.addColorStop(0, 'rgba(255,214,150,0.32)'); g.addColorStop(0.45, 'rgba(255,190,120,0.08)'); g.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function stud(c, x, y, r) {
+  const g = c.createRadialGradient(x - r * 0.4, y - r * 0.4, 0.5, x, y, r); g.addColorStop(0, '#fff2c0'); g.addColorStop(0.5, '#d9a740'); g.addColorStop(1, '#6e4a14');
+  c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = g; c.fill(); c.strokeStyle = 'rgba(40,25,5,0.6)'; c.lineWidth = 0.8; c.stroke();
+}
+function piece(x, y, p, r, sy = 1, alpha = 1) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y);
+  // shadow on the board
+  ctx.beginPath(); ctx.ellipse(r * 0.12, r * 0.18, r * 0.98, r * 0.98 * Math.max(sy, 0.25), 0, 0, Math.PI * 2); ctx.fillStyle = 'rgba(30,15,5,0.35)'; ctx.fill();
+  ctx.scale(1, Math.max(0.04, sy));
+  // the edge (thickness), darker, under the face
+  ctx.beginPath(); ctx.arc(0, r * 0.08, r, 0, Math.PI * 2); ctx.fillStyle = p === 1 ? '#6b4a12' : '#a99a7c'; ctx.fill();
+  const g = ctx.createRadialGradient(-r * 0.38, -r * 0.42, r * 0.05, 0, 0, r);
+  if (p === 1) { g.addColorStop(0, '#fff1bd'); g.addColorStop(0.3, '#e8c25a'); g.addColorStop(0.75, '#b8862f'); g.addColorStop(1, '#7a5518'); }
+  else { g.addColorStop(0, '#fffdf5'); g.addColorStop(0.45, '#f1e8d4'); g.addColorStop(1, '#cdbf9f'); }
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  ctx.save(); ctx.clip();
+  if (p === 1) { // turned rings in the brass
+    ctx.strokeStyle = 'rgba(110,70,10,0.35)'; ctx.lineWidth = 1; for (const k of [0.38, 0.62, 0.8]) { ctx.beginPath(); ctx.arc(0, 0, r * k, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,245,210,0.55)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r * 0.7, Math.PI * 1.05, Math.PI * 1.45); ctx.stroke();
+  } else { // the grain of ivory: fine curved veins
+    ctx.strokeStyle = 'rgba(150,130,95,0.28)'; ctx.lineWidth = 0.9;
+    for (let k = -3; k <= 3; k++) { ctx.beginPath(); ctx.moveTo(-r, k * r * 0.26); ctx.bezierCurveTo(-r * 0.3, k * r * 0.26 - r * 0.15, r * 0.3, k * r * 0.26 + r * 0.15, r, k * r * 0.26); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(120,100,70,0.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, 0, r * 0.74, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.strokeStyle = p === 1 ? 'rgba(80,50,10,0.7)' : 'rgba(120,105,80,0.7)'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.restore();
+}
+function fmtClock(s) { const m = Math.floor(s / 60), r = Math.floor(s % 60); return `${m}:${String(r).padStart(2, '0')}`; }
+// The table, drawn once: a walnut case with a central bar, two halves of green leather, 24 long
+// points in maple and walnut marquetry, the trays at the ends and engraved numbers.
+function buildBoard() {
+  const cv = document.createElement('canvas'); cv.width = Math.ceil(W * ratio); cv.height = Math.ceil(H * ratio);
+  const c = cv.getContext('2d'); c.scale(ratio, ratio);
+  let s0 = 91; const rnd = () => { s0 = (s0 * 16807) % 2147483647; return s0 / 2147483647; };
+  // the case
+  c.save(); if (!CHEAP) { c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowBlur = 24; c.shadowOffsetY = 10; }
+  rrect(14, 58, 892, 652, 16, c); const fr = c.createLinearGradient(0, 0, 900, 700); fr.addColorStop(0, '#6a4228'); fr.addColorStop(1, '#3a2213'); c.fillStyle = fr; c.fill(); c.restore();
+  c.strokeStyle = 'rgba(255,220,170,0.25)'; c.lineWidth = 2; rrect(17, 61, 886, 646, 14, c); c.stroke();
+  // the two halves of leather and the bar
+  for (const [x, w] of [[T.x0 - 4, T.mid - T.x0 + 4], [T.mid + T.bar, T.x1 - T.mid - T.bar + 4]]) {
+    rrect(x, T.top - 6, w, T.bottom - T.top + 12, 6, c); const lg = c.createLinearGradient(x, 0, x + w, 700); lg.addColorStop(0, '#3c6e4a'); lg.addColorStop(1, '#244632'); c.fillStyle = lg; c.fill();
+    c.save(); rrect(x, T.top - 6, w, T.bottom - T.top + 12, 6, c); c.clip(); c.globalAlpha = 0.08; for (let i = 0; i < 1500; i++) { c.fillStyle = rnd() < 0.5 ? '#000' : '#fff'; c.fillRect(x + rnd() * w, T.top + rnd() * (T.bottom - T.top), 1.4, 1.4); } c.restore();
+    c.strokeStyle = GILT; c.lineWidth = 1.2; rrect(x + 5, T.top - 1, w - 10, T.bottom - T.top + 2, 4, c); c.stroke();
+  }
+  const bg = c.createLinearGradient(T.mid, 0, T.mid + T.bar, 0); bg.addColorStop(0, '#3a2213'); bg.addColorStop(0.5, '#6a4228'); bg.addColorStop(1, '#3a2213'); c.fillStyle = bg; c.fillRect(T.mid, T.top - 10, T.bar, T.bottom - T.top + 20);
+  for (const y of [T.top + 60, T.bottom - 60]) stud(c, T.mid + T.bar / 2, y, 5); // the hinges' brass studs
+  // the points: long engraved triangles in two veneers
+  for (let pt = 0; pt < 24; pt++) {
+    const g = pointGeo(pt), light = pt % 2 === 0, tipY = g.y + g.dir * T.len;
+    c.save(); c.beginPath(); c.moveTo(g.x - PW / 2 + 3, g.y); c.lineTo(g.x + PW / 2 - 3, g.y); c.lineTo(g.x, tipY); c.closePath(); c.clip();
+    const vg = c.createLinearGradient(g.x - PW / 2, g.y, g.x + PW / 2, tipY);
+    if (light) { vg.addColorStop(0, '#e2c38f'); vg.addColorStop(1, '#c9a46e'); } else { vg.addColorStop(0, '#8e5a34'); vg.addColorStop(1, '#6e4226'); }
+    c.fillStyle = vg; c.fillRect(g.x - PW, Math.min(g.y, tipY), 2 * PW, T.len);
+    c.strokeStyle = light ? 'rgba(140,95,50,0.3)' : 'rgba(40,20,8,0.35)'; c.lineWidth = 1;
+    for (let t = -PW; t < PW; t += 3 + rnd() * 2.5) { c.beginPath(); c.moveTo(g.x + t, g.y); c.quadraticCurveTo(g.x + t + 2 * Math.sin(t), (g.y + tipY) / 2, g.x + t * 0.2, tipY); c.stroke(); }
+    c.restore();
+    c.beginPath(); c.moveTo(g.x - PW / 2 + 3, g.y); c.lineTo(g.x, tipY); c.lineTo(g.x + PW / 2 - 3, g.y); c.strokeStyle = '#f0dfb8'; c.lineWidth = 1.6; c.stroke();
+  }
+  // the trays
+  for (const k of [0, 1]) { const t = TRAY[k]; rrect(t.x, t.y, t.w, t.h, 6, c); c.fillStyle = '#2a170c'; c.fill(); c.strokeStyle = GILT; c.lineWidth = 1.2; c.stroke(); }
+  boardCache = { cv };
+}
+// A dame on the table: the brass or ivory disc of the series (seen from above).
+function dame(x, y, p, r = tune.dame_r, alpha = 1) { piece(x, y, p + 1, r, 1, alpha); }
+// A dame borne off, seen edge-on in its tray.
+function dameEdge(x, y, p, w) {
+  const g = ctx.createLinearGradient(0, y - 4, 0, y + 4);
+  if (p === 0) { g.addColorStop(0, '#fff1bd'); g.addColorStop(0.5, '#c8932f'); g.addColorStop(1, '#6b4a12'); } else { g.addColorStop(0, '#fffdf5'); g.addColorStop(0.5, '#e6dcc4'); g.addColorStop(1, '#a99a7c'); }
+  rrect(x, y - 4, w, 8, 3); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = 'rgba(40,25,5,0.5)'; ctx.lineWidth = 0.8; ctx.stroke();
+}
+// An ivory die with engraved pips, turned by `a`.
+function drawDie(x, y, v, s, a = 0, dim = false) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); if (dim) ctx.globalAlpha = 0.45;
+  if (!CHEAP) { ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4; }
+  rrect(-s / 2, -s / 2, s, s, s * 0.18); const g = ctx.createLinearGradient(-s / 2, -s / 2, s / 2, s / 2); g.addColorStop(0, '#fffdf5'); g.addColorStop(1, '#ddd0b2'); ctx.fillStyle = g; ctx.fill(); ctx.restore();
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); if (dim) ctx.globalAlpha = 0.45;
+  rrect(-s / 2, -s / 2, s, s, s * 0.18); ctx.strokeStyle = 'rgba(120,100,70,0.7)'; ctx.lineWidth = 1.2; ctx.stroke();
+  const P = { 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]], 6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]] }[v];
+  for (const [px, py] of P) { ctx.beginPath(); ctx.arc(px * s * 0.26, py * s * 0.26, s * 0.085, 0, Math.PI * 2); ctx.fillStyle = v === 1 ? BRICK : INK; ctx.fill(); }
+  ctx.restore();
+}
+function drawDice() {
+  const g = state.g, k = (state.t - state.rollT) / tune.roll_time, rolling = k < 1;
+  // the leather track behind the dice
+  ctx.save(); rrect(DICE_AT.x - 92, DICE_AT.y - 40, 184, 80, 30); ctx.fillStyle = 'rgba(20,40,28,0.6)'; ctx.fill(); ctx.strokeStyle = 'rgba(217,176,98,0.5)'; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore();
+  const vals = state.phase === 'opening' || (g.history.length === 0 && state.opening && g.done.length === 0 && state.phase === 'opening') ? state.opening : state.shown;
+  const dice = g.dice;
+  [0, 1].forEach(i => {
+    const v = rolling ? 1 + Math.floor(fx() * 6) : vals[i];
+    const x = DICE_AT.x - 36 + i * 72 + (rolling ? Math.sin(state.t * 40 + i) * 18 * (1 - k) : 0), y = DICE_AT.y + (rolling ? Math.cos(state.t * 33 + i) * 8 * (1 - k) : 0);
+    const used = state.phase === 'move' && !rolling && !g.dice.includes(vals[i]) && g.rolled[0] !== g.rolled[1];
+    drawDie(x, y, v, 44, rolling ? state.t * 9 + i : (i ? 0.12 : -0.1), used);
+  });
+  if (state.phase === 'move' && !rolling && g.rolled[0] === g.rolled[1]) text(`double : ${g.dice.length} à jouer`, DICE_AT.x, DICE_AT.y + 50, 13, '#f0dfb8', 'center', 700);
+  if (state.phase === 'opening') text(`${nameOf(0)} ← · → ${nameOf(1)}`, DICE_AT.x, DICE_AT.y + 50, 13, '#f0dfb8', 'center', 700);
+}
+function drawBoard(c, live) {
+  if (!boardCache) buildBoard();
+  ctx.drawImage(boardCache.cv, 0, 0, W, H);
+  const a = live ? state.anim : null, sliding = a && state.t < a.t + tune.slide_time;
+  // numbers of the person's road on the points (from the side to move): where each dame is on its way
+  const me = live && state.mode === 'ai' ? state.human : state.g.turn;
+  for (let k = 1; k <= 24; k++) { const g = pointGeo(R.point(me, k)); text(String(k), g.x, g.y + g.dir * -10 + (g.dir > 0 ? -2 : 2), 11, 'rgba(230,200,130,0.8)', 'center', 700); }
+  // the dames on the points
+  for (let pt = 0; pt < 24; pt++) for (const p of [0, 1]) {
+    let n = c[p][R.posOf(p, pt)]; if (!n) continue;
+    if (sliding && a.to === pt && a.p === p) n--; // the one arriving is drawn sliding
+    for (let i = 0; i < n; i++) { const [x, y] = stackPos(pt, i, n); dame(x, y, p); }
+    if (n > 5) { const [x, y] = stackPos(pt, n - 1, n); text(String(n), x, y + 1, 15, p === 0 ? '#4a2e06' : '#5a4a30', 'center', 700, SERIF); }
+  }
+  // the trays
+  for (const p of [0, 1]) { const t = TRAY[p], n = c[p][R.OFF] - (sliding && a.to === 'off' + p ? 1 : 0); for (let i = 0; i < n; i++) dameEdge(t.x + 4, p === 0 ? t.y + 10 + i * 10 : t.y + t.h - 10 - i * 10, p, t.w - 8); if (n) text(String(n), t.x + t.w / 2, p === 0 ? t.y + t.h + 14 : t.y - 12, 13, '#f0dfb8', 'center', 700); }
+  if (sliding) {
+    const k = (state.t - a.t) / tune.slide_time, e = k * k * (3 - 2 * k);
+    const fromN = c[a.p][R.posOf(a.p, a.from)], [x1, y1] = stackPos(a.from, fromN, fromN + 1);
+    let x2, y2; if (typeof a.to === 'string') { const t = TRAY[a.p]; x2 = t.x + t.w / 2; y2 = t.y + t.h / 2; } else { const n = c[a.p][R.posOf(a.p, a.to)]; [x2, y2] = stackPos(a.to, n - 1, n); }
+    dame(x1 + (x2 - x1) * e, y1 + (y2 - y1) * e - Math.sin(Math.PI * k) * 14, a.p);
+  }
+  if (!live) return;
+  drawDice();
+  if (!mineNow()) return;
+  // the dames that can move glow faintly; the chosen one strongly, with where it may go and by which die
+  const g = state.g, p = g.turn, movable = new Set(R.nextSteps(g).map(s => R.point(p, s[0])));
+  for (const pt of movable) { const n = c[p][R.posOf(p, pt)], [x, y] = stackPos(pt, n - 1, n); ctx.save(); ctx.strokeStyle = pt === state.sel ? '#ffd27a' : 'rgba(255,214,120,0.55)'; ctx.lineWidth = pt === state.sel ? 3.5 : 2; if (!CHEAP && pt === state.sel) { ctx.shadowColor = 'rgba(255,200,90,0.9)'; ctx.shadowBlur = 12; } ctx.beginPath(); ctx.arc(x, y, tune.dame_r + 4, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  if (state.sel >= 0) for (const o of stepsFrom(state.sel)) {
+    let x, y; if (o.to === R.OFF) { const t = TRAY[p]; x = t.x + t.w / 2; y = t.y + t.h / 2; } else { const pt = R.point(p, o.to), n = c[p][o.to]; [x, y] = stackPos(pt, n, n + 1); }
+    ctx.save(); ctx.globalAlpha = 0.5; dame(x, y, p); ctx.restore();
+    ctx.beginPath(); ctx.arc(x, y, 13, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,214,120,0.95)'; ctx.fill(); text(String(o.d), x, y + 1, 15, INK, 'center', 700, SERIF);
+  }
+  if (state.keyed) { const t = state.cur; let x, y; if (typeof t === 'string') { const tr = TRAY[Number(t.slice(3))]; x = tr.x + tr.w / 2; y = tr.y + tr.h / 2; } else { const gg = pointGeo(t); x = gg.x; y = gg.y + gg.dir * T.len / 2; } ctx.save(); ctx.setLineDash([6, 5]); ctx.lineDashOffset = -state.t * 18; ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2.5; rrect(x - PW / 2 + 2, y - T.len / 2, PW - 4, T.len, 6); ctx.stroke(); ctx.restore(); }
+}
+function drawPanel() {
+  const g = state.g, x = PANEL.x, w = PANEL.w, rev = state.review >= 0, c = rev ? boardAfter(state.review) : g.c;
+  text('Le Cabinet de stratégie', x, 28, 15, '#d9c29a', 'left', 700);
+  text(TITLE, x, 62, 32, '#f6efdf', 'left', 700, SERIF);
+  paperCard(x, 96, w, 240, 12, PAPER, 4);
+  text(`Partie n° ${state.num}`, x + 18, 124, 20, INK, 'left', 700, SERIF);
+  text(state.mode === 'ai' ? `Contre l'ordinateur · ${R.LEVELS[state.level]}` : 'À deux sur cet écran', x + 18, 150, 14, MUTED, 'left', 700);
+  for (const p of [0, 1]) {
+    const y = 192 + p * 56, active = !rev && (state.phase === 'roll' || state.phase === 'move') && g.turn === p;
+    if (active) { rrect(x + 8, y - 24, w - 16, 48, 8); ctx.fillStyle = '#fff3bf'; ctx.fill(); ctx.strokeStyle = '#b8862f'; ctx.lineWidth = 2; ctx.stroke(); }
+    dame(x + 36, y, p, 15);
+    text(`${COLOR_UP[p]} · ${nameOf(p)}`, x + 62, y - 7, 16, INK, 'left', 700, SERIF);
+    text(`${active ? (isAI(p) ? 'réfléchit… · ' : 'à toi · ') : ''}sorties ${c[p][R.OFF]}/15 · reste ${R.pip(c, p)} points`, x + 62, y + 12, 13, MUTED, 'left', 700);
+    if (state.clocked) text(fmtClock(state.clock[p]), x + w - 18, y - 7, 15, state.clock[p] < 30 ? BRICK : MUTED, 'right', 700);
+  }
+  text(state.mode === 'ai' ? `Parties gagnées · ${R.LEVELS[state.level]} : ${winsAt(state.level).length}` : `Joueur 1 : ${saved.duo.j1} · Joueur 2 : ${saved.duo.j2}`, x + 18, 312, 14, MUTED, 'left', 700);
+  if (rev) {
+    paperCard(x, 352, w, 170, 12, PAPER, 3);
+    text('Revoir la partie', x + 18, 380, 19, INK, 'left', 700, SERIF);
+    const h = g.history[state.review - 1];
+    text(state.review === 0 ? 'Le départ' : `Tour ${state.review} sur ${g.history.length}`, x + 18, 412, 15, MUTED, 'left', 700);
+    text(!h ? 'Les quinze dames sur chaque talon.' : `${COLOR_UP[h.p]} : ${h.rolled[0]} et ${h.rolled[1]}, ${h.steps.length} dé${h.steps.length > 1 ? 's' : ''} joué${h.steps.length > 1 ? 's' : ''}.`, x + 18, 440, 15, INK, 'left', 700);
+    text('← → pour avancer ou reculer', x + 18, 492, 13, MUTED, 'left', 600);
+    button(BTN.prev, PAPER, state.review > 0); button(BTN.done, '#d3f9d8'); button(BTN.next, PAPER, state.review < g.history.length);
+    button(BTN.again); button(BTN.menu);
+    return;
+  }
+  const mine = !isAI(g.turn) && !busy();
+  let label = 'Lancer les dés', on = false;
+  if (state.phase === 'roll') { on = mine; if (isAI(g.turn)) label = "L'ordinateur lance…"; } else if (state.phase === 'move' && state.passT < 0 && R.turnDone(g)) { label = 'Fin du tour'; on = mine; } else if (state.phase === 'move') label = isAI(g.turn) ? "L'ordinateur joue…" : 'Joue tes dés…';
+  if (state.phase !== 'over') button(Object.assign({}, BTN.roll, { label }), on ? '#d3f9d8' : PAPER, on, on ? 0.35 + 0.25 * Math.sin(state.t * 4) : 0);
+  button(BTN.undo, PAPER, state.phase === 'move' && state.undo.length > 0 && mine); button(BTN.again); button(BTN.rules); button(BTN.menu);
+  if (state.phase === 'over') button(BTN.review, '#d3f9d8');
+  text('Touche les dés pour les lancer, une dame,', x, 600, 14, '#d9c29a', 'left', 600);
+  text('puis une flèche allumée (le chiffre : le dé).', x, 622, 14, '#d9c29a', 'left', 600);
+  text('Clavier : Espace dés · flèches · Entrée', x, 648, 14, '#d9c29a', 'left', 600);
+  text('Retour arrière reprend une dame · M son', x, 670, 14, '#d9c29a', 'left', 600);
+}
+function drawStrip() {
+  const w = 860, x = 20, g = state.g;
+  paperCard(x, 12, w, 34, 8, '#efe4cc', 2);
+  let msg;
+  if (state.review >= 0) msg = 'La partie rejouée tour par tour : ◀ et ▶, ou les flèches.';
+  else if (state.note && state.noteT < 5) msg = state.note;
+  else if (state.phase === 'over') msg = 'Partie finie.';
+  else if (isAI(g.turn)) msg = 'L\'ordinateur joue…';
+  else if (state.phase === 'roll') msg = `${state.mode === 'duo' ? nameOf(g.turn) + ', lance' : 'Lance'} les dés : touche-les, ou Espace.`;
+  else if (R.turnDone(g)) msg = 'Tes dés sont joués : « Fin du tour », ou Retour pour changer.';
+  else msg = 'Avance tes dames du nombre de points ; une flèche tenue par l\'autre est fermée ; sors tes quinze dames le premier.';
+  text(msg, x + w / 2, 29, msg.length > 100 ? 13.5 : 15, msg === state.note ? BRICK : INK, 'center', 700);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawRoom();
+  const rev = state.review >= 0;
+  drawBoard(rev ? boardAfter(state.review) : state.g.c, !rev);
+  drawStrip();
+  if (rev) Object.assign(BTN.again, { x: 930, y: 600 }), Object.assign(BTN.menu, { y: 600 });
+  else Object.assign(BTN.again, { x: 1100, y: 418 }), Object.assign(BTN.menu, { y: 474 });
+  drawPanel();
+  if (state.phase === 'over' && state.endT > tune.end_delay && !rev) drawEnd();
+  if (state.showRules) drawRules();
+}
+function drawEnd() { // a banner over the strip, so the table stays in view
+  const r = state.result, w = r.w;
+  paperCard(20, 8, 860, 50, 12, PAPER, 6);
+  dame(46, 33, w, 15);
+  const title = state.mode === 'ai' ? (w === state.human ? 'Tu as gagné !' : "L'ordinateur gagne") : `${nameOf(w)} gagne, avec le ${COLOR[w]} !`;
+  text(title, 72, 25, 20, INK, 'left', 700, SERIF);
+  text(r.reason === 'time' ? 'La pendule est tombée.' : `Ses quinze dames sont sorties ; il en restait ${r.left} à l'autre.`, 72, 46, 13, MUTED, 'left', 700);
+  button(BTN.endReview); button(BTN.endAgain, '#d3f9d8');
+}
+function miniTable(x, y, w, h, stacks) { // a small half table for the rules: 6 points, stacks [{pt: 0..5, n, p}]
+  ctx.fillStyle = '#2f5a3c'; rrect(x, y, w, h, 6); ctx.fill();
+  const pw = w / 6;
+  for (let k = 0; k < 6; k++) { ctx.beginPath(); ctx.moveTo(x + k * pw + 2, y + h); ctx.lineTo(x + (k + 1) * pw - 2, y + h); ctx.lineTo(x + (k + 0.5) * pw, y + h * 0.25); ctx.closePath(); ctx.fillStyle = k % 2 ? '#8e5a34' : '#e2c38f'; ctx.fill(); }
+  for (const s of stacks) for (let i = 0; i < s.n; i++) dame(x + (s.pt + 0.5) * pw, y + h - pw * 0.45 - i * pw * 0.85, s.p, pw * 0.42);
+}
+function drawRules() {
+  ctx.fillStyle = 'rgba(10,5,2,0.6)'; ctx.fillRect(0, 0, W, H);
+  paperCard(120, 50, 1040, 640, 18, PAPER, 8);
+  text('Les règles du Jacquet', 640, 92, 30, INK, 'center', 700, SERIF);
+  const panels = [
+    ['Le départ', 'Chacun empile ses quinze dames sur son talon, aux coins opposés ; les deux tournent dans le même sens. Le plus fort au premier dé commence.', () => { miniTable(170, 128, 190, 120, [{ pt: 5, n: 4, p: 0 }]); text('15', 345, 150, 16, INK, 'center', 700, SERIF); }],
+    ['Les dés', 'Avance une dame du nombre d\'un dé, puis une autre (ou la même) de l\'autre. Un double se joue quatre fois. Joue les deux dés si tu peux, sinon le plus fort.', () => { drawDie(475, 185, 5, 46, -0.1); drawDie(545, 185, 3, 46, 0.12); }],
+    ['On ne frappe pas', 'Une flèche où se trouve une dame de l\'autre, même seule, est fermée. Le courrier : ta première dame partie doit atteindre le quart de départ de l\'autre avant qu\'une deuxième quitte le talon.', () => miniTable(670, 128, 190, 120, [{ pt: 1, n: 1, p: 1 }, { pt: 3, n: 2, p: 0 }, { pt: 4, n: 1, p: 1 }])],
+    ['Sortir', 'Quand tes quinze dames sont dans ton dernier quart, sors-les : un dé exact, ou plus fort pour la plus éloignée. Le premier à tout sortir gagne.', () => { for (let i = 0; i < 9; i++) dameEdge(950, 135 + i * 11, 0, 130); }],
+  ];
+  panels.forEach(([t, body, pic], i) => {
+    const x = 150 + i * 250; paperCard(x, 116, 230, 450, 12, '#efe4cc', 2); pic();
+    text(t, x + 115, 270, 19, INK, 'center', 700, SERIF);
+    wrapText(body, x + 16, 304, 198, 15, INK, 600);
+  });
+  text('« Fin du tour » valide tes dés ; Retour reprend une dame dans le tour. Pendule au menu, sans par défaut.', 640, 590, 14.5, MUTED, 'center', 700);
+  button(BTN.close, '#d3f9d8');
+}
+function drawMenu() {
+  ctx.setTransform(...baseTransform);
+  drawRoom();
+  text('Le Cabinet de stratégie', 330, 60, 18, '#d9c29a', 'center', 700);
+  text(TITLE, 330, 104, 44, '#f6efdf', 'center', 700, SERIF);
+  miniTable(120, 160, 420, 300, [{ pt: 5, n: 3, p: 0 }, { pt: 2, n: 2, p: 0 }, { pt: 0, n: 1, p: 1 }, { pt: 3, n: 1, p: 1 }]);
+  drawDie(290, 520, 6, 58, -0.18 + Math.sin(state.t * 1.3) * 0.04); drawDie(380, 530, 4, 58, 0.22);
+  paperCard(704, 104, 552, 560, 16, PAPER, 4);
+  text('Comment jouer ?', 724, 140, 24, INK, 'left', 700, SERIF);
+  const on = (b, yes, en = true) => { button(b, yes ? '#fff3bf' : PAPER, en); if (yes && en) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 9); ctx.strokeStyle = BRICK; ctx.lineWidth = 3; ctx.stroke(); } };
+  MENU.mode.forEach(b => on(b, saved.mode === b.m));
+  text('Le niveau de l\'ordinateur', 724, 250, 16, MUTED, 'left', 700);
+  MENU.lv.forEach(b => on(b, saved.level === b.i, saved.mode === 'ai'));
+  text('La pendule', 724, 346, 16, MUTED, 'left', 700);
+  MENU.clock.forEach(b => on(Object.assign({}, b, { label: clockLabel(b.i) }), saved.clock === b.i));
+  button(MENU.play, '#d3f9d8'); button(MENU.rules);
+  text('Parties gagnées contre l\'ordinateur', 724, 580, 16, INK, 'left', 700, SERIF);
+  R.LEVELS.forEach((n, i) => text(`${n} : ${winsAt(i).length}`, 724 + i * 175, 608, 15, INK, 'left', 700));
+  text(`À deux : Joueur 1 ${saved.duo.j1} · Joueur 2 ${saved.duo.j2}`, 724, 638, 14, MUTED, 'left', 700);
+  if (state.showRules) drawRules();
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawRoom();
+  text('Figures du Jacquet', W / 2, 40, 30, '#f6efdf', 'center', 700, SERIF);
+  const lab = (s, x, y) => text(s, x, y, 14, '#f6efdf', 'center', 700, SERIF);
+  dame(90, 120, 0, 30); lab('Laiton', 90, 176);
+  dame(190, 120, 1, 30); lab('Ivoire', 190, 176);
+  [1, 2, 3, 4, 5, 6].forEach((v, i) => drawDie(320 + i * 58, 120, v, 44, (i % 2 ? 1 : -1) * 0.08)); lab('Les six faces gravées', 465, 176);
+  for (let i = 0; i < 8; i++) dameEdge(660, 92 + i * 10, i % 2, 60); lab('Dames sorties, de chant', 690, 196);
+  miniTable(800, 80, 180, 110, [{ pt: 1, n: 3, p: 0 }, { pt: 4, n: 1, p: 1 }]); lab('Une demi-table', 890, 210);
+  if (!boardCache) buildBoard();
+  ctx.save(); ctx.beginPath(); ctx.rect(40, 250, 470, 430); ctx.clip(); ctx.translate(40, 250); ctx.scale(0.5, 0.5); ctx.drawImage(boardCache.cv, -10, -50, W, H); ctx.restore();
+  lab('La table : flèches marquetées, barre et plateaux', 275, 705);
+  const g0 = state.g, c0 = state.clocked, k0 = state.clock; state.g = R.newGame(); state.clocked = true; state.clock = [272, 41];
+  ctx.save(); ctx.translate(-380, 230); paperCard(PANEL.x, 96, PANEL.w, 130, 12, PAPER, 4); for (const p of [0, 1]) { const y = 130 + p * 56; dame(PANEL.x + 36, y, p, 15); text(COLOR_UP[p], PANEL.x + 62, y - 7, 16, INK, 'left', 700, SERIF); text(`sorties 0/15 · reste ${R.pip(state.g.c, p)} points`, PANEL.x + 62, y + 12, 13, MUTED, 'left', 700); text(fmtClock(state.clock[p]), PANEL.x + PANEL.w - 18, y - 7, 15, state.clock[p] < 60 ? BRICK : MUTED, 'right', 700); } ctx.restore();
+  state.g = g0; state.clocked = c0; state.clock = k0;
+  lab('Les deux camps, la course et la pendule', 715, 380);
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  if (hit.size && [...hit].some(k => k.startsWith('Arrow') || k === 'Enter')) state.keyed = true;
+  if (pointer.some(e => e.kind === 'move')) state.keyed = false;
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, '#d9c9a3', 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+addEventListener('resize', fit); fit();
+reset();
+if (['0', '1', '2'].includes(params.get('level'))) saved.level = Number(params.get('level'));
+if (['ai', 'duo'].includes(params.get('mode'))) saved.mode = params.get('mode');
+if (['0', '1', '2'].includes(params.get('clock'))) saved.clock = Number(params.get('clock'));
+scene = params.get('scene') || 'title';
+if (!params.get('scene') && !saved.seen) { saved.seen = true; saved.mode = 'ai'; saved.level = 0; save(); scene = 'play'; } // the very first visit: brass against the Débutant
+startGame();
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

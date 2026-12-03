@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: two marquetry points on green leather, a brass dame and an ivory die -->
+  <defs>
+    <radialGradient id="b" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fff1bd"/><stop offset="0.35" stop-color="#e8c25a"/><stop offset="0.8" stop-color="#b8862f"/><stop offset="1" stop-color="#7a5518"/></radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#2f5a3c"/>
+  <path d="M8 58 L18 14 L28 58 Z" fill="#e2c38f" stroke="#f0dfb8" stroke-width="1"/>
+  <path d="M26 58 L36 14 L46 58 Z" fill="#8e5a34" stroke="#f0dfb8" stroke-width="1"/>
+  <circle cx="18" cy="49" r="8" fill="url(#b)" stroke="#6b4a12" stroke-width="1"/>
+  <circle cx="18" cy="49" r="4" fill="none" stroke="#8a6014" stroke-width="0.8"/>
+  <g transform="rotate(12 46 22)">
+    <rect x="35" y="11" width="22" height="22" rx="4" fill="#fbf5e6" stroke="#9a8c70" stroke-width="1.2"/>
+    <circle cx="41" cy="17" r="2.2" fill="#2a2320"/><circle cx="46" cy="22" r="2.2" fill="#2a2320"/><circle cx="51" cy="27" r="2.2" fill="#2a2320"/>
+  </g>
+</svg>
