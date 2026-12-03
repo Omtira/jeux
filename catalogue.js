@@ -371,4 +371,16 @@ window.CATALOGUE = [
     etoilesCle: 'le-go-stars',
     etoilesMot: ['partie gagnée', 'parties gagnées'],
   },
+  {
+    titre: 'Les Échecs',
+    dossier: 'les-echecs',
+    image: 'img/les-echecs.png',
+    pitch: "Une vraie partie d'échecs sur un échiquier d'érable et de noyer : roque, prise en passant, promotion, pat et nulles, la partie écrite en notation. À deux ou contre l'ordinateur à trois niveaux.",
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Duel', 'Échecs', "À deux ou contre l'ordinateur"],
+    ajoute: '2026-12-03',
+    rubrique: 'Cabinet de stratégie',
+    etoilesCle: 'les-echecs-stars',
+    etoilesMot: ['partie gagnée', 'parties gagnées'],
+  },
 ];

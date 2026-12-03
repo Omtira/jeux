@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: two squares of maple and walnut, a brass knight -->
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="1" y2="0.3"><stop offset="0" stop-color="#fff1bd"/><stop offset="0.3" stop-color="#e8c25a"/><stop offset="0.75" stop-color="#b8862f"/><stop offset="1" stop-color="#6e4a14"/></linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#2f5a3c"/>
+  <rect x="8" y="8" width="24" height="24" fill="#e3c592"/><rect x="32" y="8" width="24" height="24" fill="#6e4426"/>
+  <rect x="8" y="32" width="24" height="24" fill="#6e4426"/><rect x="32" y="32" width="24" height="24" fill="#e3c592"/>
+  <rect x="8" y="8" width="48" height="48" fill="none" stroke="#d9b062" stroke-width="1.5"/>
+  <g transform="translate(32 56) scale(0.46)" stroke="#3c2305" stroke-width="3" stroke-linejoin="round" fill="url(#b)">
+    <path d="M-32 0 Q-34 -5 -28 -8 L28 -8 Q34 -5 32 0 Z"/>
+    <path d="M-25 -8 Q-27 -13 -21 -15 L21 -15 Q27 -13 25 -8 Z"/>
+    <path d="M20 -15 L-17 -15 Q-15 -28 -5 -38 Q-14 -40 -22 -44 Q-29 -49 -27 -57 Q-23 -64 -13 -66 Q-7 -76 2 -84 L4 -93 L10 -85 Q22 -78 24 -56 Q25 -34 20 -15 Z"/>
+    <circle cx="-6" cy="-68" r="3" fill="#3c2305" stroke="none"/>
+  </g>
+</svg>

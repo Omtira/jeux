@@ -1,6 +1,6 @@
 # Jeux
 
-31 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur, 6 jeux de cartes et 5 duels de stratégie, à deux ou contre l'ordinateur.
+32 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur, 6 jeux de cartes et 6 duels de stratégie, à deux ou contre l'ordinateur.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -76,6 +76,7 @@ Des grands jeux de duel sans hasard caché, pour adultes, dans un cabinet de jeu
 | <img src="img/le-tablut.png" width="160" alt=""> | [Le Tablut](https://omtira.github.io/jeux/le-tablut/) | Un roi de laiton et ses huit gardes cherchent le bord ; seize assaillants d'ivoire resserrent l'étau. Les pièces glissent comme des tours et se prennent en tenaille. À deux ou contre l'ordinateur, dans le camp de ton choix. | Souris, doigt ou clavier · adultes |
 | <img src="img/le-jacquet.png" width="160" alt=""> | [Le Jacquet](https://omtira.github.io/jeux/le-jacquet/) | Lance les dés gravés et mène tes quinze dames de laiton tout autour de la table, en barrant la route aux dames d'ivoire, puis sors-les avant elles. Ici on ne frappe jamais. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · adultes |
 | <img src="img/le-go.png" width="160" alt=""> | [Le Go](https://omtira.github.io/jeux/le-go/) | Un go 9×9 sur un goban d'érable : pose tes pierres de laiton, prends les pierres d'ivoire, encercle le territoire, puis compte à la chinoise. À deux ou contre l'ordinateur, avec handicap au choix. | Souris, doigt ou clavier · adultes |
+| <img src="img/les-echecs.png" width="160" alt=""> | [Les Échecs](https://omtira.github.io/jeux/les-echecs/) | Une vraie partie d'échecs sur un échiquier d'érable et de noyer : roque, prise en passant, promotion, pat et nulles, la partie écrite en notation. À deux ou contre l'ordinateur à trois niveaux. | Souris, doigt ou clavier · adultes |
 
 ## Bon à savoir
 
