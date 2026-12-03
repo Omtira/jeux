@@ -335,4 +335,16 @@ window.CATALOGUE = [
     etoilesCle: 'le-hex-stars',
     etoilesMot: ['partie gagnée', 'parties gagnées'],
   },
+  {
+    titre: 'Le Tablut',
+    dossier: 'le-tablut',
+    image: 'img/le-tablut.png',
+    pitch: 'Un roi de laiton et ses huit gardes cherchent le bord ; seize assaillants d\'ivoire resserrent l\'étau. Les pièces glissent comme des tours et se prennent en tenaille. À deux ou contre l\'ordinateur, dans le camp de ton choix.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Duel', 'Jeu viking', 'À deux ou contre l\'ordinateur'],
+    ajoute: '2026-12-03',
+    rubrique: 'Cabinet de stratégie',
+    etoilesCle: 'le-tablut-stars',
+    etoilesMot: ['partie gagnée', 'parties gagnées'],
+  },
 ];

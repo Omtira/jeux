@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: the brass king with an engraved crown on a marquetry square, between two ivory attackers -->
+  <defs>
+    <radialGradient id="b" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fff1bd"/><stop offset="0.35" stop-color="#e8c25a"/><stop offset="0.8" stop-color="#b8862f"/><stop offset="1" stop-color="#7a5518"/></radialGradient>
+    <radialGradient id="i" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fffdf5"/><stop offset="0.5" stop-color="#f1e8d4"/><stop offset="1" stop-color="#cdbf9f"/></radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#2f5a3c"/>
+  <rect x="8" y="8" width="48" height="48" rx="3" fill="#c9a46e" stroke="#d9b062" stroke-width="1.2"/>
+  <rect x="8" y="24" width="16" height="16" fill="#5e3820"/><rect x="40" y="24" width="16" height="16" fill="#5e3820"/>
+  <circle cx="32" cy="32" r="13" fill="url(#b)" stroke="#6b4a12" stroke-width="1.2"/>
+  <path d="M24 37 V27 L28 32 L32 24 L36 32 L40 27 V37 Z" fill="#5a370a" stroke="#fff1bd" stroke-width="0.8"/>
+  <circle cx="16" cy="32" r="7" fill="url(#i)" stroke="#a99a7c" stroke-width="1"/>
+  <circle cx="48" cy="32" r="7" fill="url(#i)" stroke="#a99a7c" stroke-width="1"/>
+</svg>

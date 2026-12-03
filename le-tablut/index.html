@@ -1,0 +1,671 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Les adultes prennent-ils plaisir à un duel asymétrique où l'un fuit et l'autre encercle ? -->
+<!-- Date: 2026-12-03 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Tablut</title>
+<meta name="description" content="Un roi de laiton et ses huit gardes cherchent le bord ; seize assaillants d'ivoire resserrent l'étau. Les pièces glissent comme des tours et se prennent en tenaille. À deux ou contre l'ordinateur, dans le camp de ton choix.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Le Tablut">
+<meta property="og:description" content="Un roi de laiton et ses huit gardes cherchent le bord ; seize assaillants d'ivoire resserrent l'étau. Les pièces glissent comme des tours et se prennent en tenaille. À deux ou contre l'ordinateur, dans le camp de ton choix.">
+<meta property="og:url" content="https://omtira.github.io/jeux/le-tablut/">
+<meta property="og:image" content="https://omtira.github.io/jeux/le-tablut/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Le Tablut">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/le-tablut/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #2a1a10; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px Georgia, 'Times New Roman', serif; color: #3a2a1c;
+    background: #f6efdf; border: 2px solid #b08a60; border-radius: 10px; text-decoration: none; box-shadow: 0 3px 0 #8a6a48;
+  }
+  #back:hover { background: #fffaf0; }
+  #back:focus-visible { outline: 3px solid #e8b04a; outline-offset: 3px; }
+  #back[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<script src="config.js"></script>
+<script src="rules.js"></script>
+<script>
+'use strict';
+// Le Tablut: the king who flees and the attackers who close in, for two on one screen or against the computer at three levels, in a games cabinet of marquetry and brass.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+const W = 1280, H = 720;
+const FONT = "'Segoe UI', 'Trebuchet MS', Arial, sans-serif";
+const SERIF = "Georgia, 'Times New Roman', serif";
+const TITLE = 'Le Tablut';
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const CHEAP = params.get('render') === 'cheap';
+let seed; // the game has no gameplay randomness: each deal is a numbered, proven shuffle (rules.js)
+function rng() { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+let fxSeed = 73;
+function fx() { fxSeed = (fxSeed + 0x6D2B79F5) | 0; let t = Math.imul(fxSeed ^ (fxSeed >>> 15), fxSeed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const events = [];
+const R = window.TABLUT;
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let baseTransform = [1, 0, 0, 1, 0, 0], ratio = 1;
+function fit() {
+  const k = Math.min(innerWidth / W, innerHeight / H), r = k * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * k) + 'px'; canvas.style.height = Math.round(H * k) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * k) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0); baseTransform = [r, 0, 0, r, 0, 0]; ratio = r; boardCache = null;
+}
+const INK = '#2a2320', BRICK = '#a8322a', IVORY = '#f6efdf', PAPER = '#f6efdf', MUTED = '#6e5a45', GOLD = '#e8b04a', FELT = '#235c41';
+function text(s, x, y, size, c, align = 'center', weight = 700, font = FONT) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r, c = ctx) {
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function paperCard(x, y, w, h, r, fill = PAPER, lift = 4) {
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = CHEAP ? 0 : 10; ctx.shadowOffsetY = lift;
+  rrect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+  rrect(x, y, w, h, r); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(120,90,55,0.5)'; ctx.stroke();
+}
+function wrapText(s, x, y, maxW, size, color = INK, weight = 700, font = FONT) { // left-aligned lines; returns the next line's y
+  ctx.font = `${weight} ${size}px ${font}`; let line = '', yy = y;
+  for (const w of s.split(' ')) { if (line && ctx.measureText(line + ' ' + w).width > maxW) { text(line, x, yy, size, color, 'left', weight, font); line = w; yy += size + 7; } else line = (line + ' ' + w).trim(); }
+  text(line, x, yy, size, color, 'left', weight, font); return yy + size + 10;
+}
+
+// ---- Input ------------------------------------------------------------------------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+const pointer = [];
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Backspace') e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+function toGame(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+addEventListener('pointerdown', e => { startAudio(); pointer.push({ kind: 'down', ...toGame(e) }); });
+addEventListener('pointermove', e => { if (pointer.length && pointer[pointer.length - 1].kind === 'move') pointer.pop(); pointer.push({ kind: 'move', ...toGame(e) }); });
+addEventListener('pointerup', e => pointer.push({ kind: 'up', ...toGame(e) }));
+addEventListener('blur', () => down.clear());
+
+// ---- Audio: cards on felt ------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; }
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function swish(freq, vol, len = 0.08) { // filtered noise: a card sliding on felt
+  if (!audio || muted) return;
+  const ac = audio.ac, n = Math.floor(ac.sampleRate * len), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (fx() * 2 - 1) * Math.sin(Math.PI * i / n);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2; g.gain.value = vol;
+  s.buffer = b; s.connect(f).connect(g).connect(audio.out); s.start();
+}
+const sfx = {
+  move() { swish(900, 0.4, 0.08); tone(300, 0.1, 'sine', 0.05, 0.06); }, // a piece sliding on wood
+  take(n = 1) { swish(2200, 0.4, 0.06); for (let k = 0; k < n; k++) tone(660 - k * 80, 0.2, 'triangle', 0.06, 0.25 + k * 0.1); }, // a piece lifted off
+  escape() { [392, 494, 587, 784, 988].forEach((f, i) => tone(f, 0.7, 'sine', 0.08, i * 0.1)); }, // the king out
+  kingTaken() { [440, 349, 294, 220].forEach((f, i) => tone(f, 0.6, 'triangle', 0.08, i * 0.14)); }, // the king falls
+  no() { tone(196, 0.14, 'sine', 0.08); },
+  undo() { swish(1800, 0.3, 0.06); },
+  lose() { [523, 466, 392].forEach((f, i) => tone(f, 0.5, 'sine', 0.07, i * 0.16)); },
+  win() { [392, 523, 659, 784, 1046].forEach((f, i) => tone(f, 0.8, 'sine', 0.09, i * 0.12)); },
+  tap() { tone(640, 0.05, 'triangle', 0.08); },
+};
+
+
+
+
+// ---- Saved progress ------------------------------------------------------------------------------------
+// w0..w2: the games won against each level (any side); bySide: how many with the king (D) and with the attackers (A).
+let saved = { w0: [], w1: [], w2: [], bySide: { D: { 0: 0, 1: 0, 2: 0 }, A: { 0: 0, 1: 0, 2: 0 } }, duo: { j1: 0, j2: 0 }, level: 0, side: 'D', mode: 'ai', clock: 0, next: 1, played: 0, seen: false };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem('le-tablut-stars') || '{}')); } catch (e) {}
+function save() { try { localStorage.setItem('le-tablut-stars', JSON.stringify(saved)); } catch (e) {} }
+const winsAt = l => saved['w' + l];
+const SIDE_NAME = { D: 'le roi', A: 'les assaillants' }, SIDE_UP = { D: 'Le roi et ses gardes', A: 'Les assaillants' };
+const COLS = 'abcdefghi';
+const sqName = i => COLS[i % 9] + (Math.floor(i / 9) + 1);
+
+// ---- Layout ---------------------------------------------------------------------------------------
+const inside = (p, b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+const BX = () => { const s = tune.cell; return { x: 456 - 4.5 * s, y: 400 - 4.5 * s, s }; };
+function sqAt(p) { const b = BX(), c = Math.floor((p.x - b.x) / b.s), r = Math.floor((p.y - b.y) / b.s); return c >= 0 && c < 9 && r >= 0 && r < 9 ? r * 9 + c : -1; }
+const center = i => { const b = BX(); return [b.x + (i % 9 + 0.5) * b.s, b.y + (Math.floor(i / 9) + 0.5) * b.s]; };
+const PANEL = { x: 930, w: 330 };
+const BTN = {
+  undo: { x: 930, y: 352, w: 160, h: 50, label: 'Retour' }, again: { x: 1100, y: 352, w: 160, h: 50, label: 'Nouvelle partie' },
+  rules: { x: 930, y: 412, w: 160, h: 50, label: 'Les règles' }, menu: { x: 1100, y: 412, w: 160, h: 50, label: 'Menu' },
+  review: { x: 930, y: 472, w: 330, h: 50, label: 'Revoir la partie' },
+  close: { x: 540, y: 612, w: 200, h: 54, label: 'J\'ai compris' },
+  endReview: { x: 548, y: 52, w: 160, h: 46, label: 'Revoir la partie' }, endAgain: { x: 716, y: 52, w: 156, h: 46, label: 'Nouvelle partie' },
+  prev: { x: 930, y: 540, w: 100, h: 50, label: '◀' }, next: { x: 1160, y: 540, w: 100, h: 50, label: '▶' }, done: { x: 1040, y: 540, w: 110, h: 50, label: 'Fin' },
+};
+const MENU = {
+  mode: [['ai', 'Contre l\'ordinateur'], ['duo', 'À deux sur cet écran']].map(([m, label], i) => ({ m, x: 724 + i * 262, y: 166, w: 250, h: 50, label })),
+  side: [['D', 'Je joue le roi'], ['A', 'Je joue les assaillants']].map(([s, label], i) => ({ s, x: 724 + i * 262, y: 252, w: 250, h: 44, label })),
+  lv: [0, 1, 2].map(i => ({ i, x: 724 + i * 175, y: 330, w: 162, h: 44, label: R.LEVELS[i] })),
+  clock: [0, 1, 2].map(i => ({ i, x: 724 + i * 175, y: 406, w: 162, h: 44, label: '' })),
+  play: { x: 724, y: 468, w: 512, h: 56, label: 'Jouer' },
+  rules: { x: 724, y: 534, w: 512, h: 42, label: 'Les règles' },
+};
+const clockLabel = i => (i === 0 ? 'Sans pendule' : `${i === 1 ? tune.clock_short : tune.clock_long} min chacun`);
+
+// ---- State -------------------------------------------------------------------------------------
+let scene, state;
+let boardCache = null; // the marquetry board drawn once (redrawn on resize)
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  state = { t: 0, score: 0, g: R.newGame(), num: 0, mode: 'ai', level: 0, human: 'D', phase: 'play', aiT: 0, ai: false, note: '', noteT: 0, endT: 0, showRules: false, hover: -1, cur: 40, keyed: false, sel: -1, anim: null, animEnd: 0, undo: [], review: -1, clock: { A: 0, D: 0 }, clocked: false, result: null, duoSwap: false };
+}
+// Against the computer you play the side chosen at the menu; two people swap sides each game.
+function startGame() {
+  const n = Number(params.get('game')) || saved.next;
+  state.num = n; state.mode = saved.mode; state.level = saved.level; state.human = saved.side;
+  if (!params.get('game')) { saved.next++; save(); }
+  state.g = R.newGame();
+  Object.assign(state, { phase: 'play', aiT: 0, note: '', noteT: 0, endT: 0, hover: -1, cur: 40, sel: -1, anim: null, animEnd: 0, undo: [], review: -1, result: null });
+  state.duoSwap = state.mode === 'duo' && n % 2 === 0; // the first person plays the attackers on odd games, the king on even ones
+  const mins = saved.clock === 1 ? tune.clock_short : saved.clock === 2 ? tune.clock_long : 0;
+  state.clocked = mins > 0; state.clock = { A: mins * 60, D: mins * 60 };
+  sfx.move();
+  events.push({ type: 'game', num: n, mode: state.mode, side: state.human, level: R.LEVELS[state.level], clock: mins });
+}
+const isAI = s => state.mode === 'ai' && s !== state.human;
+const nameOf = s => (state.mode === 'ai' ? (s === state.human ? 'Toi' : 'L\'ordinateur') : (s === 'A') !== !!state.duoSwap ? 'Joueur 1' : 'Joueur 2');
+function say(s) { state.note = s; state.noteT = 0; }
+const busy = () => state.t < state.animEnd;
+function snapshot() { const g = state.g; state.undo.push({ g: R.clone(g), clock: Object.assign({}, state.clock) }); }
+// One move, the person's or the computer's: the piece slides, the pieces it takes lift and vanish.
+function doMove(from, to) {
+  const g = state.g, side = g.turn, v = g.board[from];
+  if (!isAI(side)) snapshot();
+  const before = g.board.slice();
+  R.play(g, from, to);
+  const h = g.history[g.history.length - 1];
+  state.anim = { from, to, v, t: state.t, taken: h.taken.map(i => ({ i, v: before[i] })) };
+  state.animEnd = state.t + tune.slide_time + (h.taken.length ? tune.take_time : 0);
+  state.sel = -1;
+  if (h.taken.length) { sfx.take(h.taken.length); say(`${nameOf(side) === 'Toi' ? 'Tu prends' : nameOf(side) + ' prend'} ${h.taken.length > 1 ? h.taken.length + ' pièces' : 'une pièce'}.`); }
+  else { sfx.move(); say(isAI(side) ? `L'ordinateur joue ${sqName(from)}–${sqName(to)}.` : ''); }
+  // a free line for the king: a chance for the king's player, a warning for the attackers'
+  if (!g.over && R.escapes(g.board) > 0 && !isAI(g.turn)) say(`${state.note ? state.note + ' ' : ''}${g.turn === 'D' ? 'Ton roi a une ligne libre vers le bord !' : 'Attention : le roi a une ligne libre vers le bord, barre-la !'}`);
+  events.push({ type: 'move', side, from: sqName(from), to: sqName(to), taken: h.taken.length });
+  if (g.over) finish(g.reason);
+}
+function finish(reason, loserSide) {
+  const g = state.g; state.phase = 'over'; state.endT = 0; saved.played++;
+  const w = reason === 'time' ? R.other(loserSide) : g.winner;
+  state.result = { w, reason };
+  if (state.mode === 'ai') { if (w === state.human) { winsAt(state.level).push(state.num); saved.bySide[w][state.level]++; } }
+  else saved.duo[nameOf(w) === 'Joueur 1' ? 'j1' : 'j2']++;
+  (reason === 'escape' ? sfx.escape : reason === 'king' ? sfx.kingTaken : (state.mode === 'duo' || w === state.human) ? sfx.win : sfx.lose)();
+  save(); state.score = saved.w0.length + saved.w1.length + saved.w2.length;
+  events.push({ type: 'end', winner: w, reason });
+}
+const mineNow = () => state.phase === 'play' && !isAI(state.g.turn) && !busy() && !state.showRules && state.review < 0;
+// A square touched: choose one of your pieces, or move the chosen one there.
+function humanAt(i) {
+  if (!mineNow() || i < 0) return;
+  const g = state.g, v = g.board[i];
+  if (v && R.sideOf(v) === g.turn) { state.sel = state.sel === i ? -1 : i; sfx.tap(); if (state.sel >= 0 && !R.targets(g.board, i).length) say('Cette pièce est bloquée : choisis-en une autre.'); return; }
+  if (state.sel < 0) { sfx.no(); say(v ? `Ce n'est pas ta pièce : tu joues ${SIDE_NAME[g.turn]}.` : `Touche d'abord une de tes pièces (${g.turn === 'D' ? 'laiton' : 'ivoire'}).`); return; }
+  if (!R.targets(g.board, state.sel).includes(i)) { sfx.no(); say(i === R.THRONE ? 'Le trône est au roi seul.' : R.CAMP_OF[i] >= 0 ? 'Les camps sont aux assaillants qui y sont encore.' : 'Elle va en ligne droite, sans sauter : choisis une case allumée.'); return; }
+  doMove(state.sel, i);
+}
+function undo() {
+  if (state.phase === 'over' || busy() || !state.undo.length) { sfx.no(); say(state.undo.length ? '' : 'Rien à reprendre.'); return; }
+  const s = state.undo.pop(); state.g = s.g; state.clock = s.clock; state.anim = null; state.aiT = 0; state.sel = -1;
+  sfx.undo(); say('Coup repris.');
+}
+// The board as it was after move k, for the review.
+function boardAfter(k) { const g = R.newGame(); for (const h of state.g.history.slice(0, k)) R.play(g, h.from, h.to); return g.board; }
+
+// ---- Scenes ------------------------------------------------------------------------------------
+const scenes = {
+  figures: { update(dt) { state.t += dt; pointer.length = 0; }, draw() { drawFigures(); } },
+  title: {
+    update(dt) {
+      state.t += dt;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        const m = MENU.mode.find(b => inside(ev, b)), sd = MENU.side.find(b => inside(ev, b)), l = MENU.lv.find(b => inside(ev, b)), c = MENU.clock.find(b => inside(ev, b));
+        if (m) { saved.mode = m.m; save(); sfx.tap(); }
+        else if (sd && saved.mode === 'ai') { saved.side = sd.s; save(); sfx.tap(); }
+        else if (l && saved.mode === 'ai') { saved.level = l.i; save(); sfx.tap(); }
+        else if (c) { saved.clock = c.i; save(); sfx.tap(); }
+        else if (inside(ev, MENU.play)) { startGame(); scene = 'play'; sfx.tap(); }
+        else if (inside(ev, MENU.rules)) { state.showRules = true; sfx.tap(); }
+      }
+      if (pressed('Enter') || pressed('Space')) { startGame(); scene = 'play'; }
+    },
+    draw() { drawMenu(); },
+  },
+  play: {
+    update(dt) {
+      state.t += dt; state.noteT += dt;
+      const g = state.g;
+      if (state.phase === 'over') state.endT += dt;
+      if (state.clocked && state.phase === 'play' && !busy() && !state.showRules) {
+        state.clock[g.turn] = Math.max(0, state.clock[g.turn] - dt);
+        if (state.clock[g.turn] === 0) { say(`${nameOf(g.turn)} n'a plus de temps.`); finish('time', g.turn); }
+      }
+      state.ai = state.phase === 'play' && isAI(g.turn);
+      if (state.ai && !busy() && !state.showRules) { state.aiT += dt; if (state.aiT >= tune.ai_delay) { state.aiT = 0; const m = R.MOVERS[state.level](g, rng); doMove(m.from, m.to); } }
+      else if (!state.ai) state.aiT = 0;
+      for (const ev of pointer.splice(0)) {
+        if (ev.kind === 'move') { state.hover = sqAt(ev); continue; }
+        if (ev.kind !== 'down') continue;
+        if (state.showRules) { if (inside(ev, BTN.close)) { state.showRules = false; sfx.tap(); } continue; }
+        if (state.review >= 0) {
+          if (inside(ev, BTN.prev)) { state.review = Math.max(0, state.review - 1); sfx.tap(); }
+          else if (inside(ev, BTN.next)) { state.review = Math.min(g.history.length, state.review + 1); sfx.tap(); }
+          else if (inside(ev, BTN.done)) { state.review = -1; sfx.tap(); }
+          else if (inside(ev, BTN.again)) { startGame(); sfx.tap(); }
+          else if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); }
+          continue;
+        }
+        if (state.phase === 'over' && state.endT > tune.end_delay) {
+          if (inside(ev, BTN.endReview) || inside(ev, BTN.review)) { state.review = 0; sfx.tap(); continue; }
+          if (inside(ev, BTN.endAgain) || inside(ev, BTN.again)) { startGame(); sfx.tap(); continue; }
+          if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); continue; }
+          if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); continue; }
+          continue;
+        }
+        if (inside(ev, BTN.undo)) { undo(); continue; }
+        if (inside(ev, BTN.again)) { startGame(); sfx.tap(); continue; }
+        if (inside(ev, BTN.rules)) { state.showRules = true; sfx.tap(); continue; }
+        if (inside(ev, BTN.menu)) { scene = 'title'; sfx.tap(); continue; }
+        const i = sqAt(ev); if (i >= 0) { state.hover = i; humanAt(i); }
+      }
+      if (scene !== 'play') return;
+      if (state.review >= 0) {
+        if (pressed('ArrowLeft')) state.review = Math.max(0, state.review - 1);
+        if (pressed('ArrowRight')) state.review = Math.min(g.history.length, state.review + 1);
+        if (pressed('Escape') || pressed('Enter')) state.review = -1;
+        return;
+      }
+      if (state.phase === 'over') { if (state.endT > tune.end_delay) { if (pressed('Enter') || pressed('Space')) startGame(); if (pressed('KeyR')) state.review = 0; } }
+      else if (!state.showRules) {
+        let r = Math.floor(state.cur / 9), c = state.cur % 9;
+        if (pressed('ArrowLeft')) c = (c + 8) % 9; if (pressed('ArrowRight')) c = (c + 1) % 9;
+        if (pressed('ArrowUp')) r = (r + 8) % 9; if (pressed('ArrowDown')) r = (r + 1) % 9;
+        state.cur = r * 9 + c;
+        if (pressed('Enter') || pressed('Space')) humanAt(state.cur);
+        if (pressed('Backspace')) undo();
+        if (pressed('Escape') && state.sel >= 0) { state.sel = -1; hit.delete('Escape'); }
+      }
+      if (pressed('Escape')) { if (state.showRules) state.showRules = false; else scene = 'title'; }
+    },
+    draw() { drawPlay(); },
+  },
+};
+
+function button(b, fill = PAPER, enabled = true, glow = 0) {
+  ctx.save(); if (!enabled) ctx.globalAlpha = 0.5;
+  if (glow) { ctx.save(); ctx.shadowColor = `rgba(255,205,110,${glow})`; ctx.shadowBlur = 22; rrect(b.x, b.y, b.w, b.h, 10); ctx.fillStyle = 'rgba(255,205,110,0.4)'; ctx.fill(); ctx.restore(); }
+  paperCard(b.x, b.y, b.w, b.h, 10, fill, enabled ? 3 : 1); ctx.restore();
+  text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, b.label.length > 14 ? 18 : 19, enabled ? INK : MUTED, 'center', 700);
+}
+// ---- Drawing: the games cabinet of le Reversi (the room, the brass and ivory discs) -----------------
+const WALNUT = '#3b2416', LEATHER = '#2f5a3c', GILT = '#d9b062';
+function drawRoom() {
+  // dark table wood, lit by a warm lamp from the upper left
+  ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha = 0.18; ctx.strokeStyle = '#5a3a24'; ctx.lineWidth = 1;
+  for (let y = 6; y < H; y += 9) { ctx.beginPath(); ctx.moveTo(0, y); for (let x = 0; x <= W; x += 40) ctx.lineTo(x, y + Math.sin(x * 0.011 + y * 0.07) * 3); ctx.stroke(); }
+  ctx.restore();
+  const g = ctx.createRadialGradient(330, 140, 40, 420, 300, 900);
+  g.addColorStop(0, 'rgba(255,214,150,0.32)'); g.addColorStop(0.45, 'rgba(255,190,120,0.08)'); g.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function stud(c, x, y, r) {
+  const g = c.createRadialGradient(x - r * 0.4, y - r * 0.4, 0.5, x, y, r); g.addColorStop(0, '#fff2c0'); g.addColorStop(0.5, '#d9a740'); g.addColorStop(1, '#6e4a14');
+  c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = g; c.fill(); c.strokeStyle = 'rgba(40,25,5,0.6)'; c.lineWidth = 0.8; c.stroke();
+}
+function piece(x, y, p, r, sy = 1, alpha = 1) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y);
+  // shadow on the board
+  ctx.beginPath(); ctx.ellipse(r * 0.12, r * 0.18, r * 0.98, r * 0.98 * Math.max(sy, 0.25), 0, 0, Math.PI * 2); ctx.fillStyle = 'rgba(30,15,5,0.35)'; ctx.fill();
+  ctx.scale(1, Math.max(0.04, sy));
+  // the edge (thickness), darker, under the face
+  ctx.beginPath(); ctx.arc(0, r * 0.08, r, 0, Math.PI * 2); ctx.fillStyle = p === 1 ? '#6b4a12' : '#a99a7c'; ctx.fill();
+  const g = ctx.createRadialGradient(-r * 0.38, -r * 0.42, r * 0.05, 0, 0, r);
+  if (p === 1) { g.addColorStop(0, '#fff1bd'); g.addColorStop(0.3, '#e8c25a'); g.addColorStop(0.75, '#b8862f'); g.addColorStop(1, '#7a5518'); }
+  else { g.addColorStop(0, '#fffdf5'); g.addColorStop(0.45, '#f1e8d4'); g.addColorStop(1, '#cdbf9f'); }
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  ctx.save(); ctx.clip();
+  if (p === 1) { // turned rings in the brass
+    ctx.strokeStyle = 'rgba(110,70,10,0.35)'; ctx.lineWidth = 1; for (const k of [0.38, 0.62, 0.8]) { ctx.beginPath(); ctx.arc(0, 0, r * k, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,245,210,0.55)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r * 0.7, Math.PI * 1.05, Math.PI * 1.45); ctx.stroke();
+  } else { // the grain of ivory: fine curved veins
+    ctx.strokeStyle = 'rgba(150,130,95,0.28)'; ctx.lineWidth = 0.9;
+    for (let k = -3; k <= 3; k++) { ctx.beginPath(); ctx.moveTo(-r, k * r * 0.26); ctx.bezierCurveTo(-r * 0.3, k * r * 0.26 - r * 0.15, r * 0.3, k * r * 0.26 + r * 0.15, r, k * r * 0.26); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(120,100,70,0.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, 0, r * 0.74, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2); ctx.strokeStyle = p === 1 ? 'rgba(80,50,10,0.7)' : 'rgba(120,105,80,0.7)'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.restore();
+}
+function fmtClock(s) { const m = Math.floor(s / 60), r = Math.floor(s % 60); return `${m}:${String(r).padStart(2, '0')}`; }
+// The board, drawn once: a walnut frame, tooled green leather with engraved coordinates, 81 squares of
+// two veneers, the camps in a darker wood, and the throne inlaid with a brass rosette.
+function buildBoard() {
+  const b = BX(), m = 40, w = 9 * b.s + 2 * m, cv = document.createElement('canvas');
+  cv.width = Math.ceil(w * ratio); cv.height = Math.ceil(w * ratio);
+  const c = cv.getContext('2d'); c.scale(ratio, ratio);
+  let s0 = 91; const rnd = () => { s0 = (s0 * 16807) % 2147483647; return s0 / 2147483647; };
+  rrect(0, 0, w, w, 14, c); const fr = c.createLinearGradient(0, 0, w, w); fr.addColorStop(0, '#6a4228'); fr.addColorStop(1, '#3a2213'); c.fillStyle = fr; c.fill();
+  c.strokeStyle = 'rgba(255,220,170,0.25)'; c.lineWidth = 2; rrect(3, 3, w - 6, w - 6, 12, c); c.stroke();
+  rrect(12, 12, w - 24, w - 24, 8, c); const lg = c.createLinearGradient(0, 0, w, w); lg.addColorStop(0, '#3c6e4a'); lg.addColorStop(1, '#244632'); c.fillStyle = lg; c.fill();
+  c.save(); c.globalAlpha = 0.08; for (let i = 0; i < 1600; i++) { c.fillStyle = rnd() < 0.5 ? '#000' : '#fff'; c.fillRect(12 + rnd() * (w - 24), 12 + rnd() * (w - 24), 1.4, 1.4); } c.restore();
+  c.strokeStyle = GILT; c.lineWidth = 1.4; rrect(19, 19, w - 38, w - 38, 5, c); c.stroke();
+  c.fillStyle = 'rgba(230,200,130,0.85)'; c.font = `700 14px ${SERIF}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (let k = 0; k < 9; k++) { c.fillText(COLS[k], m + (k + 0.5) * b.s, 28); c.fillText(COLS[k], m + (k + 0.5) * b.s, w - 28); c.fillText(String(k + 1), 28, m + (k + 0.5) * b.s); c.fillText(String(k + 1), w - 28, m + (k + 0.5) * b.s); }
+  for (let r = 0; r < 9; r++) for (let k = 0; k < 9; k++) {
+    const i = r * 9 + k, x = m + k * b.s, y = m + r * b.s, light = (r + k) % 2 === 0, camp = R.CAMP_OF[i] >= 0;
+    c.save(); c.beginPath(); c.rect(x, y, b.s, b.s); c.clip();
+    const vg = c.createLinearGradient(x, y, x + b.s, y + b.s);
+    if (camp) { vg.addColorStop(0, light ? '#7a4e2e' : '#5e3820'); vg.addColorStop(1, light ? '#6a4226' : '#4e2d18'); }
+    else if (light) { vg.addColorStop(0, '#dcbb88'); vg.addColorStop(1, '#c9a46e'); } else { vg.addColorStop(0, '#9a6a40'); vg.addColorStop(1, '#7e5232'); }
+    c.fillStyle = vg; c.fillRect(x, y, b.s, b.s);
+    c.strokeStyle = light && !camp ? 'rgba(140,95,50,0.28)' : 'rgba(40,20,8,0.35)'; c.lineWidth = 1;
+    const off = rnd() * 6;
+    for (let t = -4; t < b.s + 4; t += 4 + rnd() * 3) { c.beginPath(); if (light) { c.moveTo(x, y + t + off * 0.2); c.bezierCurveTo(x + b.s * 0.3, y + t + 2 * Math.sin(t + off), x + b.s * 0.7, y + t - 2 * Math.cos(t), x + b.s, y + t + off * 0.2); } else { c.moveTo(x + t + off * 0.2, y); c.bezierCurveTo(x + t + 2 * Math.sin(t + off), y + b.s * 0.3, x + t - 2 * Math.cos(t), y + b.s * 0.7, x + t + off * 0.2, y + b.s); } c.stroke(); }
+    c.restore();
+    if (camp) { c.strokeStyle = 'rgba(232,176,74,0.35)'; c.lineWidth = 1; c.strokeRect(x + 5, y + 5, b.s - 10, b.s - 10); }
+  }
+  c.strokeStyle = '#f0dfb8'; c.lineWidth = 2.2;
+  for (let k = 0; k <= 9; k++) { c.beginPath(); c.moveTo(m + k * b.s, m); c.lineTo(m + k * b.s, m + 9 * b.s); c.stroke(); c.beginPath(); c.moveTo(m, m + k * b.s); c.lineTo(m + 9 * b.s, m + k * b.s); c.stroke(); }
+  rosette(c, m + 4.5 * b.s, m + 4.5 * b.s, b.s * 0.44);
+  boardCache = { cv, x: b.x - m, y: b.y - m, w };
+}
+// The throne's inlay: an eight-petalled brass rosette in a ring.
+function rosette(c, x, y, r) {
+  c.save(); c.translate(x, y);
+  const g = c.createRadialGradient(-r * 0.3, -r * 0.3, 1, 0, 0, r); g.addColorStop(0, '#fff1bd'); g.addColorStop(0.5, '#d9a740'); g.addColorStop(1, '#7a5518');
+  c.strokeStyle = g; c.lineWidth = 2.4; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke();
+  c.fillStyle = g; for (let k = 0; k < 8; k++) { c.save(); c.rotate(k * Math.PI / 4); c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(r * 0.28, -r * 0.45, 0, -r * 0.86); c.quadraticCurveTo(-r * 0.28, -r * 0.45, 0, 0); c.fill(); c.restore(); }
+  c.beginPath(); c.arc(0, 0, r * 0.16, 0, Math.PI * 2); c.fillStyle = '#5a3a10'; c.fill();
+  c.restore();
+}
+// The pieces: a defender is a brass disc, an attacker an ivory one with an engraved spearhead, the
+// king a taller brass disc with an engraved crown.
+function tPiece(x, y, v, r, alpha = 1, lift = 0) {
+  if (v === 2) {
+    piece(x, y - lift, 1, r * 1.12, 1, alpha);
+    ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y - lift - r * 0.05); const k = r * 0.62;
+    ctx.beginPath(); ctx.moveTo(-k, k * 0.45); ctx.lineTo(-k, -k * 0.2); ctx.lineTo(-k * 0.5, k * 0.12); ctx.lineTo(0, -k * 0.55); ctx.lineTo(k * 0.5, k * 0.12); ctx.lineTo(k, -k * 0.2); ctx.lineTo(k, k * 0.45); ctx.closePath();
+    ctx.fillStyle = 'rgba(90,55,10,0.85)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,240,190,0.7)'; ctx.lineWidth = 1; ctx.stroke();
+    for (const px of [-k, 0, k]) { ctx.beginPath(); ctx.arc(px, px === 0 ? -k * 0.6 : -k * 0.26, k * 0.12, 0, Math.PI * 2); ctx.fillStyle = '#fff1bd'; ctx.fill(); }
+    ctx.restore(); return;
+  }
+  if (v === 1) { piece(x, y - lift, 1, r, 1, alpha); ctx.save(); ctx.globalAlpha = alpha; ctx.beginPath(); ctx.arc(x, y - lift, r * 0.28, 0, Math.PI * 2); ctx.fillStyle = 'rgba(110,70,10,0.5)'; ctx.fill(); ctx.restore(); return; }
+  piece(x, y - lift, 2, r, 1, alpha);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y - lift); const k = r * 0.5; // a spearhead engraved in the ivory
+  ctx.beginPath(); ctx.moveTo(0, -k); ctx.quadraticCurveTo(k * 0.5, -k * 0.1, 0, k * 0.55); ctx.quadraticCurveTo(-k * 0.5, -k * 0.1, 0, -k); ctx.closePath(); ctx.fillStyle = 'rgba(110,90,60,0.45)'; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, k * 0.55); ctx.lineTo(0, k); ctx.strokeStyle = 'rgba(110,90,60,0.6)'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.restore();
+}
+function drawBoard(board, live) {
+  if (!boardCache) buildBoard();
+  ctx.save(); if (!CHEAP) { ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 10; }
+  ctx.drawImage(boardCache.cv, boardCache.x, boardCache.y, boardCache.w, boardCache.w); ctx.restore();
+  const b = BX(), r = b.s * 0.38, a = live ? state.anim : null, g = state.g;
+  const sliding = a && state.t < a.t + tune.slide_time;
+  // the last move: a faint gilt trail from where the piece left
+  if (live && g.history.length && state.phase === 'play') { const h = g.history[g.history.length - 1], [x1, y1] = center(h.from), [x2, y2] = center(h.to); ctx.save(); ctx.strokeStyle = 'rgba(255,214,120,0.35)'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.beginPath(); ctx.arc(x1, y1, 5, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,214,120,0.5)'; ctx.fill(); ctx.restore(); }
+  for (let i = 0; i < 81; i++) {
+    if (!board[i] || (sliding && i === a.to)) continue;
+    const [x, y] = center(i); tPiece(x, y, board[i], r);
+  }
+  if (a && live) {
+    if (sliding) { const k = (state.t - a.t) / tune.slide_time, e = k * k * (3 - 2 * k), [x1, y1] = center(a.from), [x2, y2] = center(a.to); tPiece(x1 + (x2 - x1) * e, y1 + (y2 - y1) * e, a.v, r, 1, Math.sin(Math.PI * k) * 6); }
+    for (const tk of a.taken) { const k = (state.t - a.t - tune.slide_time) / tune.take_time; if (k < 1) { const [x, y] = center(tk.i); tPiece(x, y, tk.v, r, k < 0 ? 1 : 1 - k, k < 0 ? 0 : k * 26); } }
+  }
+  if (!live) return;
+  // the king's square and its free lines to the edge, when he has one
+  if (state.phase === 'over' && state.result) {
+    const k = board.indexOf(2);
+    if (k >= 0) { const [x, y] = center(k); ctx.save(); ctx.strokeStyle = state.result.w === 'D' ? 'rgba(255,214,120,0.95)' : 'rgba(200,60,40,0.9)'; ctx.lineWidth = 4; if (!CHEAP) { ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 16; } ctx.beginPath(); ctx.arc(x, y, r * 1.35, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  }
+  if (!mineNow()) return;
+  // the chosen piece and where it may go: gilt points; the one under the pointer shows a ghost piece
+  const focus = state.keyed ? state.cur : state.hover;
+  if (state.sel >= 0) {
+    const [sx, sy] = center(state.sel); ctx.save(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3; if (!CHEAP) { ctx.shadowColor = 'rgba(255,200,90,0.9)'; ctx.shadowBlur = 12; } ctx.beginPath(); ctx.arc(sx, sy, r * 1.25, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    const ts = R.targets(g.board, state.sel);
+    for (const t of ts) { const [x, y] = center(t); ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,214,120,0.9)'; ctx.fill(); ctx.strokeStyle = 'rgba(70,40,10,0.6)'; ctx.lineWidth = 1; ctx.stroke(); }
+    if (ts.includes(focus)) { const [x, y] = center(focus); tPiece(x, y, g.board[state.sel], r, 0.45); }
+  } else if (focus >= 0 && g.board[focus] && R.sideOf(g.board[focus]) === g.turn) { const [x, y] = center(focus); ctx.save(); ctx.strokeStyle = 'rgba(255,214,120,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r * 1.2, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  if (state.keyed) { const cx = b.x + (state.cur % 9) * b.s, cy = b.y + Math.floor(state.cur / 9) * b.s; ctx.save(); ctx.setLineDash([6, 5]); ctx.lineDashOffset = -state.t * 18; ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 2.5; ctx.strokeRect(cx + 3, cy + 3, b.s - 6, b.s - 6); ctx.restore(); }
+}
+function drawPanel() {
+  const g = state.g, x = PANEL.x, w = PANEL.w, rev = state.review >= 0;
+  text('Le Cabinet de stratégie', x, 28, 15, '#d9c29a', 'left', 700);
+  text(TITLE, x, 62, 32, '#f6efdf', 'left', 700, SERIF);
+  paperCard(x, 96, w, 240, 12, PAPER, 4);
+  text(`Partie n° ${state.num}`, x + 18, 124, 20, INK, 'left', 700, SERIF);
+  text(state.mode === 'ai' ? `Contre l'ordinateur · ${R.LEVELS[state.level]}` : 'À deux sur cet écran', x + 18, 150, 14, MUTED, 'left', 700);
+  const board = rev ? boardAfter(state.review) : g.board;
+  [['A', 3, 16, 'encercle le roi'], ['D', 2, 8, 'mène le roi au bord']].forEach(([s, v, total, goal], k) => {
+    const y = 192 + k * 56, active = !rev && state.phase === 'play' && g.turn === s;
+    if (active) { rrect(x + 8, y - 24, w - 16, 48, 8); ctx.fillStyle = '#fff3bf'; ctx.fill(); ctx.strokeStyle = '#b8862f'; ctx.lineWidth = 2; ctx.stroke(); }
+    tPiece(x + 36, y, v, 14);
+    text(`${s === 'D' ? 'Le roi' : 'Assaillants'} · ${nameOf(s)}`, x + 62, y - 7, 16, INK, 'left', 700, SERIF);
+    const left = s === 'A' ? R.count(board, 3) : R.count(board, 1);
+    text(`${active ? (isAI(s) ? 'réfléchit…' : 'à toi de jouer') : goal} · ${left} sur ${total}`, x + 62, y + 12, 13, MUTED, 'left', 700);
+    if (state.clocked) text(fmtClock(state.clock[s]), x + w - 18, y + 13, 14, state.clock[s] < 30 ? BRICK : MUTED, 'right', 700);
+  });
+  text(state.mode === 'ai' ? `Gagnées · ${R.LEVELS[state.level]} : ${winsAt(state.level).length} (roi ${saved.bySide.D[state.level]}, assaillants ${saved.bySide.A[state.level]})` : `Joueur 1 : ${saved.duo.j1} · Joueur 2 : ${saved.duo.j2}`, x + 18, 312, 13.5, MUTED, 'left', 700);
+  if (rev) {
+    paperCard(x, 352, w, 170, 12, PAPER, 3);
+    text('Revoir la partie', x + 18, 380, 19, INK, 'left', 700, SERIF);
+    const h = g.history[state.review - 1];
+    text(state.review === 0 ? 'Le départ' : `Coup ${state.review} sur ${g.history.length}`, x + 18, 412, 15, MUTED, 'left', 700);
+    text(!h ? 'Les assaillants vont commencer.' : `${h.side === 'D' ? 'Le roi' : 'Les assaillants'} : ${sqName(h.from)}–${sqName(h.to)}${h.taken.length ? `, ${h.taken.length} prise${h.taken.length > 1 ? 's' : ''}` : ''}.`, x + 18, 440, 15, INK, 'left', 700);
+    text('← → pour avancer ou reculer', x + 18, 492, 13, MUTED, 'left', 600);
+    button(BTN.prev, PAPER, state.review > 0); button(BTN.done, '#d3f9d8'); button(BTN.next, PAPER, state.review < g.history.length);
+    button(BTN.again); button(BTN.menu);
+    return;
+  }
+  button(BTN.undo, PAPER, state.phase === 'play' && !busy() && state.undo.length > 0); button(BTN.again); button(BTN.rules); button(BTN.menu);
+  if (state.phase === 'over') button(BTN.review, '#d3f9d8');
+  text('Touche une de tes pièces, puis une case', x, 580, 14, '#d9c29a', 'left', 600);
+  text('marquée d\'un point : elle y glisse.', x, 602, 14, '#d9c29a', 'left', 600);
+  text('Clavier : flèches et Entrée · Échap annule', x, 632, 14, '#d9c29a', 'left', 600);
+  text('Retour arrière reprend un coup · M coupe le son', x, 654, 14, '#d9c29a', 'left', 600);
+}
+function drawStrip() {
+  const w = 860, x = 20, g = state.g;
+  paperCard(x, 12, w, 34, 8, '#efe4cc', 2);
+  let msg;
+  if (state.review >= 0) msg = 'La partie rejouée coup par coup : ◀ et ▶, ou les flèches.';
+  else if (state.note && state.noteT < 5) msg = state.note;
+  else if (state.phase === 'over') msg = 'Partie finie.';
+  else if (isAI(g.turn)) msg = 'L\'ordinateur réfléchit…';
+  else if (g.turn === 'D') msg = `${state.mode === 'duo' ? nameOf('D') + ', mène' : 'Mène'} ton roi jusqu'au bord ; les pièces vont en ligne droite ; encadre une pièce pour la prendre.`;
+  else msg = `${state.mode === 'duo' ? nameOf('A') + ', encercle' : 'Encercle'} le roi ; les pièces vont en ligne droite ; encadre une pièce pour la prendre.`;
+  text(msg, x + w / 2, 29, msg.length > 100 ? 13.5 : 15, msg === state.note ? BRICK : INK, 'center', 700);
+}
+function drawPlay() {
+  ctx.setTransform(...baseTransform);
+  drawRoom(); drawStrip();
+  const rev = state.review >= 0;
+  drawBoard(rev ? boardAfter(state.review) : state.g.board, !rev);
+  if (rev && state.review > 0) { const h = state.g.history[state.review - 1], [x1, y1] = center(h.from), [x2, y2] = center(h.to); ctx.save(); ctx.strokeStyle = 'rgba(255,214,120,0.8)'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.restore(); }
+  if (rev) Object.assign(BTN.again, { x: 930, y: 600 }), Object.assign(BTN.menu, { y: 600 }); // under the review controls
+  else Object.assign(BTN.again, { x: 1100, y: 352 }), Object.assign(BTN.menu, { y: 412 });
+  drawPanel();
+  if (state.phase === 'over' && state.endT > tune.end_delay && !rev) drawEnd();
+  if (state.showRules) drawRules();
+}
+function drawEnd() { // a banner above the board, so the last position stays in view
+  const r = state.result, w = r.w;
+  paperCard(20, 46, 860, 58, 12, PAPER, 6);
+  tPiece(50, 75, w === 'D' ? 2 : 3, 16);
+  const title = state.mode === 'ai' ? (w === state.human ? 'Tu as gagné !' : "L'ordinateur gagne") : `${nameOf(w)} gagne, avec ${SIDE_NAME[w]} !`;
+  const why = { escape: 'Le roi a atteint le bord.', king: 'Le roi est encerclé.', repeat: 'La même position est revenue trois fois : celui qui la répète perd.', blocked: 'L\'autre camp ne peut plus bouger.', time: 'La pendule est tombée.' }[r.reason];
+  text(title, 80, 66, 21, INK, 'left', 700, SERIF);
+  text(why, 80, 89, 13.5, MUTED, 'left', 700);
+  button(BTN.endReview); button(BTN.endAgain, '#d3f9d8');
+}
+// A small board for the rules page: n×n squares of size s from (x, y), pieces {square: value}, marks.
+function miniBoard(x, y, s, n, pieces, marks = {}, special = {}) {
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) { const i = r * n + k; ctx.fillStyle = special[i] === 'camp' ? ((r + k) % 2 ? '#5e3820' : '#7a4e2e') : (r + k) % 2 ? '#8e6038' : '#d3b07c'; ctx.fillRect(x + k * s, y + r * s, s, s); if (special[i] === 'throne') rosette(ctx, x + (k + 0.5) * s, y + (r + 0.5) * s, s * 0.4); }
+  ctx.strokeStyle = '#f0dfb8'; ctx.lineWidth = 1.2; for (let k = 0; k <= n; k++) { ctx.beginPath(); ctx.moveTo(x + k * s, y); ctx.lineTo(x + k * s, y + n * s); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x, y + k * s); ctx.lineTo(x + n * s, y + k * s); ctx.stroke(); }
+  for (const key in pieces) { const i = Number(key); tPiece(x + (i % n + 0.5) * s, y + (Math.floor(i / n) + 0.5) * s, pieces[key], s * 0.38); }
+  for (const key in marks) { const i = Number(key), cx = x + (i % n + 0.5) * s, cy = y + (Math.floor(i / n) + 0.5) * s; if (marks[key] === 'dot') { ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, Math.PI * 2); ctx.fillStyle = '#e8b04a'; ctx.fill(); } else { ctx.save(); ctx.strokeStyle = marks[key] === 'red' ? '#c0392b' : '#ffd27a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, s * 0.46, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); } }
+}
+function drawRules() {
+  ctx.fillStyle = 'rgba(10,5,2,0.6)'; ctx.fillRect(0, 0, W, H);
+  paperCard(120, 50, 1040, 640, 18, PAPER, 8);
+  text('Les règles du Tablut', 640, 92, 30, INK, 'center', 700, SERIF);
+  const start = {}, sp = {}; R.CAMPS.flat().forEach(i => { start[i] = 3; sp[i] = 'camp'; }); [22, 31, 49, 58, 38, 39, 41, 42].forEach(i => { start[i] = 1; }); start[40] = 2; sp[40] = 'throne';
+  const panels = [
+    ['Le départ', 'Le roi sur son trône et 8 gardes de laiton ; 16 assaillants d\'ivoire en quatre camps. Les assaillants commencent.', () => miniBoard(202, 124, 14, 9, start, {}, sp)],
+    ['Comme une tour', 'Une pièce glisse en ligne droite d\'autant de cases libres qu\'on veut, sans sauter. Le trône est au roi seul ; les camps aux assaillants qui y sont encore.', () => miniBoard(455, 130, 24, 5, { 12: 1 }, { 2: 'dot', 7: 'dot', 10: 'dot', 11: 'dot', 13: 'dot', 14: 'dot', 17: 'dot', 22: 'dot' })],
+    ['Prendre', 'Encadre une pièce ennemie sur une ligne entre deux des tiennes : elle est prise. Le trône vide et les camps vides aident à prendre. Le roi aide aussi.', () => miniBoard(705, 130, 24, 5, { 11: 3, 12: 1, 13: 3 }, { 12: 'red' })],
+    ['Le roi', 'Il gagne en touchant le bord. Il est pris encerclé sur quatre côtés sur son trône, sur trois à côté, et par deux pièces ailleurs.', () => miniBoard(955, 130, 24, 5, { 12: 2, 7: 3, 11: 3, 13: 3, 17: 3 }, { 12: 'red' })],
+  ];
+  panels.forEach(([t, body, pic], i) => {
+    const x = 150 + i * 250; paperCard(x, 116, 230, 450, 12, '#efe4cc', 2); pic();
+    text(t, x + 115, 270, 19, INK, 'center', 700, SERIF);
+    wrapText(body, x + 16, 304, 198, 15, INK, 600);
+  });
+  text('Qui répète une position pour la troisième fois, ou ne peut plus bouger, perd. Retour reprend un coup ; pendule au menu.', 640, 590, 14, MUTED, 'center', 700);
+  button(BTN.close, '#d3f9d8');
+}
+function drawMenu() {
+  ctx.setTransform(...baseTransform);
+  drawRoom();
+  text('Le Cabinet de stratégie', 330, 60, 18, '#d9c29a', 'center', 700);
+  text(TITLE, 330, 104, 44, '#f6efdf', 'center', 700, SERIF);
+  // the start position, small, the king's lines glowing
+  const start = {}, sp = {}; R.CAMPS.flat().forEach(i => { start[i] = 3; sp[i] = 'camp'; }); [22, 31, 49, 58, 38, 39, 41, 42].forEach(i => { start[i] = 1; }); start[40] = 2; sp[40] = 'throne';
+  ctx.save(); ctx.fillStyle = LEATHER; rrect(112, 172, 436, 436, 12); ctx.fill(); ctx.strokeStyle = GILT; ctx.lineWidth = 1.4; rrect(120, 180, 420, 420, 8); ctx.stroke(); ctx.restore();
+  miniBoard(141, 201, 42, 9, start, {}, sp);
+  paperCard(704, 100, 552, 590, 16, PAPER, 4);
+  text('Comment jouer ?', 724, 134, 24, INK, 'left', 700, SERIF);
+  const on = (b, yes, en = true) => { button(b, yes ? '#fff3bf' : PAPER, en); if (yes && en) { rrect(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 9); ctx.strokeStyle = BRICK; ctx.lineWidth = 3; ctx.stroke(); } };
+  MENU.mode.forEach(b => on(b, saved.mode === b.m));
+  text('Ton camp contre l\'ordinateur', 724, 236, 16, MUTED, 'left', 700);
+  MENU.side.forEach(b => on(b, saved.side === b.s, saved.mode === 'ai'));
+  text('Le niveau de l\'ordinateur', 724, 314, 16, MUTED, 'left', 700);
+  MENU.lv.forEach(b => on(b, saved.level === b.i, saved.mode === 'ai'));
+  text('La pendule', 724, 390, 16, MUTED, 'left', 700);
+  MENU.clock.forEach(b => on(Object.assign({}, b, { label: clockLabel(b.i) }), saved.clock === b.i));
+  button(MENU.play, '#d3f9d8'); button(MENU.rules);
+  text('Parties gagnées contre l\'ordinateur', 724, 604, 16, INK, 'left', 700, SERIF);
+  R.LEVELS.forEach((n, i) => text(`${n} : ${winsAt(i).length}`, 724 + i * 175, 632, 15, INK, 'left', 700));
+  text(`À deux : Joueur 1 ${saved.duo.j1} · Joueur 2 ${saved.duo.j2}`, 724, 662, 14, MUTED, 'left', 700);
+  if (state.showRules) drawRules();
+}
+function drawFigures() {
+  ctx.setTransform(...baseTransform);
+  drawRoom();
+  text('Figures du Tablut', W / 2, 40, 30, '#f6efdf', 'center', 700, SERIF);
+  const lab = (s, x, y) => text(s, x, y, 14, '#f6efdf', 'center', 700, SERIF);
+  tPiece(90, 120, 2, 30); lab('Le roi', 90, 176);
+  tPiece(190, 120, 1, 30); lab('Un garde', 190, 176);
+  tPiece(290, 120, 3, 30); lab('Un assaillant', 290, 176);
+  [0, 0.4, 0.75].forEach((k, j) => tPiece(390 + j * 70, 120, 3, 26, 1 - k, k * 26)); lab('Une pièce prise s\'en va', 460, 176);
+  ctx.fillStyle = '#5e3820'; ctx.fillRect(600, 90, 60, 60); ctx.strokeStyle = 'rgba(232,176,74,0.35)'; ctx.strokeRect(605, 95, 50, 50); lab('Une case de camp', 630, 176);
+  ctx.fillStyle = '#c9a46e'; ctx.fillRect(720, 90, 60, 60); rosette(ctx, 750, 120, 26); lab('Le trône', 750, 176);
+  miniBoard(860, 70, 36, 3, { 4: 1 }, { 1: 'dot', 3: 'dot', 5: 'dot', 7: 'dot' }); lab('Où elle peut aller', 914, 196);
+  if (!boardCache) buildBoard();
+  ctx.save(); ctx.beginPath(); ctx.rect(60, 250, 400, 420); ctx.clip(); ctx.drawImage(boardCache.cv, 60, 250, boardCache.w, boardCache.w); ctx.restore();
+  lab('Le plateau : camps en bois sombre, trône à rosace', 260, 690);
+  const c0 = state.clocked, k0 = state.clock; state.clocked = true; state.clock = { A: 272, D: 41 };
+  ctx.save(); ctx.translate(-430, 200); drawPanelCard(); ctx.restore(); state.clocked = c0; state.clock = k0;
+  lab('Les deux camps, les pièces restantes et la pendule', 665, 500);
+}
+function drawPanelCard() {
+  const x = PANEL.x, w = PANEL.w; paperCard(x, 96, w, 170, 12, PAPER, 4);
+  [['A', 3, '16/16', 'encercle le roi'], ['D', 2, '8/8', 'mène le roi au bord']].forEach(([s, v, n, goal], k) => { const y = 140 + k * 64; tPiece(x + 36, y, v, 14); text(s === 'D' ? 'Le roi' : 'Assaillants', x + 62, y - 7, 16, INK, 'left', 700, SERIF); text(goal, x + 62, y + 12, 13, MUTED, 'left', 700); text(n, x + w - 18, y - 7, 18, INK, 'right', 700, SERIF); text(fmtClock(state.clock[s]), x + w - 18, y + 13, 14, state.clock[s] < 60 ? BRICK : MUTED, 'right', 700); });
+}
+
+// ---- Loop ----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  if (hit.size && [...hit].some(k => k.startsWith('Arrow') || k === 'Enter')) state.keyed = true;
+  if (pointer.some(e => e.kind === 'move')) state.keyed = false;
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+const back = document.getElementById('back');
+back.addEventListener('pointerdown', e => e.stopPropagation());
+function drawFrame() {
+  scenes[scene].draw();
+  if (muted) { ctx.setTransform(...baseTransform); text('Son coupé (M)', W - 20, H - 8, 14, '#d9c9a3', 'right', 600); }
+  back.hidden = scene !== 'title';
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+addEventListener('resize', fit); fit();
+reset();
+if (['0', '1', '2'].includes(params.get('level'))) saved.level = Number(params.get('level'));
+if (['ai', 'duo'].includes(params.get('mode'))) saved.mode = params.get('mode');
+if (['A', 'D'].includes(params.get('side'))) saved.side = params.get('side');
+if (['0', '1', '2'].includes(params.get('clock'))) saved.clock = Number(params.get('clock'));
+scene = params.get('scene') || 'title';
+if (!params.get('scene') && !saved.seen) { saved.seen = true; saved.mode = 'ai'; saved.level = 0; saved.side = 'D'; save(); scene = 'play'; } // the very first visit: you lead the king against the Débutant
+startGame();
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>
