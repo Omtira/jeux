@@ -323,4 +323,16 @@ window.CATALOGUE = [
     etoilesCle: 'le-reversi-stars',
     etoilesMot: ['partie gagnée', 'parties gagnées'],
   },
+  {
+    titre: 'Le Hex',
+    dossier: 'le-hex',
+    image: 'img/le-hex.png',
+    pitch: 'Relie tes deux bords de laiton par une chaîne de pions avant que l\'ivoire ne relie les siens : chaque pion avance ta route et barre la sienne. Jamais de nulle. À deux ou contre l\'ordinateur.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Duel', 'À deux ou contre l\'ordinateur', 'Plateau 7, 9 ou 11'],
+    ajoute: '2026-12-03',
+    rubrique: 'Cabinet de stratégie',
+    etoilesCle: 'le-hex-stars',
+    etoilesMot: ['partie gagnée', 'parties gagnées'],
+  },
 ];

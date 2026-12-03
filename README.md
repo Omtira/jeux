@@ -1,6 +1,6 @@
 # Jeux
 
-27 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur, 6 jeux de cartes et 1 duel de stratégie, à deux ou contre l'ordinateur.
+28 petits jeux à jouer dans le navigateur, sans rien installer : 2 jeux d'arcade, 6 jeux de réflexion pour les enfants, 6 casse-têtes pour tous les âges, 6 jeux de plateau du monde, à deux ou contre l'ordinateur, 6 jeux de cartes et 2 duels de stratégie, à deux ou contre l'ordinateur.
 
 **Jouer : https://omtira.github.io/jeux/**
 
@@ -72,6 +72,7 @@ Des grands jeux de duel sans hasard caché, pour adultes, dans un cabinet de jeu
 | | Jeu | Le principe | Commandes |
 |---|---|---|---|
 | <img src="img/le-reversi.png" width="160" alt=""> | [Le Reversi](https://omtira.github.io/jeux/le-reversi/) | Pose tes pions de laiton pour encadrer ceux d'ivoire et les retourner, tiens les coins, finis avec le plus de pions. À deux sur le même écran ou contre l'ordinateur, Débutant, Malin ou Expert. | Souris, doigt ou clavier · adultes |
+| <img src="img/le-hex.png" width="160" alt=""> | [Le Hex](https://omtira.github.io/jeux/le-hex/) | Relie tes deux bords de laiton par une chaîne de pions avant que l'ivoire ne relie les siens : chaque pion avance ta route et barre la sienne. Jamais de nulle. À deux ou contre l'ordinateur. | Souris, doigt ou clavier · adultes |
 
 ## Bon à savoir
 
