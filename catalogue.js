@@ -359,4 +359,16 @@ window.CATALOGUE = [
     etoilesCle: 'le-jacquet-stars',
     etoilesMot: ['partie gagnée', 'parties gagnées'],
   },
+  {
+    titre: 'Le Go',
+    dossier: 'le-go',
+    image: 'img/le-go.png',
+    pitch: 'Un go 9×9 sur un goban d\'érable : pose tes pierres de laiton, prends les pierres d\'ivoire, encercle le territoire, puis compte à la chinoise. À deux ou contre l\'ordinateur, avec handicap au choix.',
+    controles: 'Souris, doigt ou clavier · adultes',
+    tags: ['Duel', 'Go 9×9', 'À deux ou contre l\'ordinateur'],
+    ajoute: '2026-12-03',
+    rubrique: 'Cabinet de stratégie',
+    etoilesCle: 'le-go-stars',
+    etoilesMot: ['partie gagnée', 'parties gagnées'],
+  },
 ];

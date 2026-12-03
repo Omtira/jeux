@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a corner of a maple goban, a brass stone and an ivory stone, a brass star point -->
+  <defs>
+    <radialGradient id="b" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fff1bd"/><stop offset="0.35" stop-color="#e8c25a"/><stop offset="0.8" stop-color="#b8862f"/><stop offset="1" stop-color="#7a5518"/></radialGradient>
+    <radialGradient id="i" cx="0.35" cy="0.3" r="0.75"><stop offset="0" stop-color="#fffdf5"/><stop offset="0.5" stop-color="#f1e8d4"/><stop offset="1" stop-color="#cdbf9f"/></radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#2f5a3c"/>
+  <rect x="7" y="7" width="50" height="50" rx="5" fill="#ddbb84"/>
+  <path d="M14 14 H50 M14 26 H50 M14 38 H50 M14 50 H50 M14 14 V50 M26 14 V50 M38 14 V50 M50 14 V50" stroke="#2a1a10" stroke-width="1.4"/>
+  <circle cx="38" cy="38" r="2.6" fill="#d9a740"/>
+  <circle cx="26" cy="26" r="10" fill="url(#b)" stroke="#6b4a12" stroke-width="1"/>
+  <circle cx="26" cy="26" r="5" fill="none" stroke="#8a6014" stroke-width="0.8"/>
+  <circle cx="38" cy="26" r="10" fill="url(#i)" stroke="#a99a7c" stroke-width="1"/>
+</svg>
