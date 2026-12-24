@@ -48,6 +48,7 @@
 <script src="config.js"></script>
 <script src="questions.js"></script>
 <script src="rules.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script src="net.js"></script>
 <script>
 'use strict';
@@ -634,6 +635,18 @@ function leavingPanel() {
 }
 function bigButton(s, x, y, w, h, act, size) { const over = zone(x, y, w, h, act); box(x, y, w, h, 16, over ? '#e8544f' : '#d9433f', C.gold, 4); label(s, x + w / 2, y + h / 2 + 2, size, '#fff', 'center', w - 24); }
 
+let qr = { url: '', cells: null };
+function drawQr(x, y, s) { // the room's link as a QR code, dark on white with its quiet border, so any phone camera reads it
+  const url = roomLink();
+  if (qr.url !== url) { const q = qrcode(0, 'M'); q.addData(url); q.make(); qr = { url, cells: q }; }
+  // every square a whole number of screen pixels, so the edges stay sharp when the code is small
+  const n = qr.cells.getModuleCount(), k = canvas.width / W, px = Math.max(1, Math.floor(s * k / (n + 8))), c = px / k;
+  const left = Math.round((x + (s - n * c) / 2) * k) / k, up = Math.round((y + (s - n * c) / 2) * k) / k;
+  box(x, y, s, s, 10, '#fff'); ctx.fillStyle = '#000'; ctx.beginPath();
+  for (let r = 0; r < n; r++) for (let j = 0; j < n; j++) if (qr.cells.isDark(r, j)) ctx.rect(left + j * c, up + r * c, c, c);
+  ctx.fill();
+}
+
 // ---- Scenes ---------------------------------------------------------------------------------
 const startMatch = () => { SOUND.pick(); start(); };
 const toFriends = () => { keepName(); SOUND.pick(); state.note = ''; scene = 'friends'; };
@@ -694,13 +707,15 @@ const scenes = {
     },
   },
   lobby: {
-    update(dt) { state.t += dt; if (room.role === 'host' && pressed('Enter') && room.members.length > 1) startOnline(); },
+    update(dt) { state.t += dt; if (pressed('Escape')) state.bigQr = false; if (room.role === 'host' && pressed('Enter') && room.members.length > 1) startOnline(); },
     draw() {
       const host = room.role === 'host', list = host ? roster() : room.players, you = host ? 0 : room.you, y = tall ? 90 + (H - 1080) * 0.25 : 40, x = W / 2;
       backdrop(); beam(x, H - 20, 420, 0.14);
-      text('Code du salon', x, y, tall ? 32 : 26, C.soft);
-      [...room.code].forEach((c, i) => { const bx = x - 204 + i * 104; box(bx, y + 26, 96, 104, 14, C.cream, C.gold, 5); text(c, bx + 48, y + 81, 68, C.ink); });
-      state.share = { x: x - 220, y: y + 148, w: 440, h: 72 }; button(state.note || (navigator.share && roomLink() ? 'Envoyer le lien à mes amis' : 'Copier le lien'), x - 220, y + 148, 440, 72, () => {}, false, 30);
+      const link = roomLink(), cx = link ? x + 140 : x, shareText = state.note || (navigator.share && link ? 'Envoyer le lien' : link ? 'Copier le lien' : 'Copier le code'); // no address, no QR code: the page was opened from a file
+      if (link) { zone(x - 336, y - 24, 252, 252, () => { state.bigQr = true; }); drawQr(x - 336, y - 24, 252); }
+      text('Code du salon', cx, y, tall ? 32 : 26, C.soft);
+      [...room.code].forEach((c, i) => { const bx = cx - 196 + i * 100; box(bx, y + 26, 92, 104, 14, C.cream, C.gold, 5); text(c, bx + 46, y + 81, 68, C.ink); });
+      state.share = state.bigQr ? null : { x: cx - 196, y: y + 154, w: 392, h: 76 }; button(shareText, cx - 196, y + 154, 392, 76, () => {}, false, 30);
       text(list.length > 1 ? `${list.length} joueurs dans le salon` : 'Les prénoms de tes amis vont s\'afficher ici', x, y + 256, tall ? 30 : 24, C.cream);
       list.forEach((p, i) => {
         const cols = tall ? 2 : 4, w = tall ? 330 : 290, h = tall ? 104 : 104, bx = x - cols * (w + 10) / 2 + i % cols * (w + 10) + 5, by = y + 284 + Math.floor(i / cols) * (h + 10);
@@ -713,6 +728,11 @@ const scenes = {
       if (host) { if (list.length > 1) bigButton('Lancer la partie', x - 230, by, 460, tall ? 100 : 80, startOnline, 38); else text('Il faut au moins deux joueurs pour lancer.', x, by + 40, tall ? 30 : 26, C.soft); }
       else para(room.running ? 'Une partie est en cours. Tu joueras la prochaine.' : `${list[0] ? list[0].name : 'L\'hôte'} va lancer la partie. Garde ton téléphone allumé.`, x, by + 40, tall ? 32 : 26, C.cream, W - 80);
       button('Quitter', tall ? x - 130 : 24, tall ? H - 96 : 24, tall ? 260 : 160, tall ? 76 : 56, leave, false, tall ? 30 : 24); if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
+      if (state.bigQr) { // held up for the whole table
+        zone(0, 0, W, H, () => { state.bigQr = false; }); ctx.fillStyle = 'rgba(4,6,22,0.92)'; ctx.fillRect(0, 0, W, H);
+        const s = tall ? 640 : 540, top = tall ? H / 2 - 370 : 74; text('Scanne pour rejoindre la partie', x, top - 36, tall ? 38 : 30, C.gold); drawQr(x - s / 2, top, s);
+        text(`Code ${room.code}   ·   touche pour fermer`, x, top + s + 44, tall ? 32 : 26, C.cream);
+      }
       trouble();
     },
   },

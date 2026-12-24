@@ -21,3 +21,9 @@
   licence: {id: MIT}
   date: 2026-12-24
   ships: true
+- path: vendor/qrcode.js
+  origin: licensed
+  source: {vendor: "Kazuhiko Arase", product: "qrcode-generator 1.4.4", url: "https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"}
+  licence: {id: MIT}
+  date: 2026-12-24
+  ships: true
