@@ -7,12 +7,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Le Grand Direct</title>
-<meta name="description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
+<meta name="description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone et dans sa langue, en français, en anglais ou en arabe. Ou seul contre trois ordinateurs.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
 <meta property="og:site_name" content="Catalogue de jeux">
 <meta property="og:title" content="Le Grand Direct">
-<meta property="og:description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
+<meta property="og:description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone et dans sa langue, en français, en anglais ou en arabe. Ou seul contre trois ordinateurs.">
 <meta property="og:url" content="https://omtira.github.io/jeux/le-grand-direct/">
 <meta property="og:image" content="https://omtira.github.io/jeux/le-grand-direct/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -37,16 +37,21 @@
     background: #fff6de; border: 0; border-radius: 10px; font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; font-weight: 700;
   }
   #code { text-transform: uppercase; letter-spacing: 0.12em; }
+  .rtl #back { left: auto; right: 16px; direction: rtl; }
+  .rtl #back svg { transform: scaleX(-1); }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <canvas id="game" aria-label="Le Grand Direct, un quiz en dix questions"></canvas>
-<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
-<input id="name" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Ton prénom" placeholder="Ton prénom" hidden>
-<input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code du salon" hidden>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Catalogue</span></a>
+<input id="name" maxlength="12" dir="auto" autocomplete="off" spellcheck="false" aria-label="Ton prénom" placeholder="Ton prénom" hidden>
+<input id="code" dir="ltr" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code du salon" hidden>
 <script src="config.js"></script>
 <script src="questions.js"></script>
+<script src="questions-en.js"></script>
+<script src="questions-ar.js"></script>
+<script src="lang.js"></script>
 <script src="rules.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script src="net.js"></script>
@@ -76,8 +81,18 @@ const events = [];
 const C = { night: '#0f1440', deep: '#0b0f2e', panel: '#1d2563', edge: '#3c49a8', cream: '#fff6de', soft: '#c3caf5', gold: '#ffc247', ink: '#141a48', good: '#5fe08f', bad: '#ff8f86' };
 const ANSWERS = [{ c: '#ffa53a', m: 'sun' }, { c: '#b99bff', m: 'moon' }, { c: '#3fd8cf', m: 'bolt' }, { c: '#ff8fb6', m: 'heart' }];
 const DESKS = ['#d9433f', '#2f7fd6', '#2f9a5c', '#9a4fc4', '#b5651d', '#1f8791', '#b8437f', '#5d6785'];
-const HEROES = [['renard', 'Le renard', 'Rusé'], ['robot', 'Le robot', 'Boulon'], ['hibou', 'Le hibou', 'Hulotte'], ['pieuvre', 'La pieuvre', 'Tentacule'], ['cactus', 'Le cactus', 'Piquant'], ['girafe', 'La girafe', 'Zéphyr']];
-const LEVELS = ['Débutant', 'Malin', 'Expert'];
+const HEROES = ['renard', 'robot', 'hibou', 'pieuvre', 'cactus', 'girafe']; // their names are in lang.js
+
+// ---- Language: T holds every word shown. Arabic mirrors the whole screen (fit), then text and marks are turned back ----
+const say = LANG.translator(QUESTIONS, { en: QUESTIONS_EN, ar: QUESTIONS_AR });
+let lang, T, rtl = false;
+function speak(l) {
+  lang = l; T = LANG.WORDS[l]; rtl = T.rtl;
+  document.documentElement.lang = l; document.body.classList.toggle('rtl', rtl);
+  canvas.setAttribute('aria-label', T.page); back.querySelector('span').textContent = T.catalogue;
+  nameBox.placeholder = T.yourName; nameBox.setAttribute('aria-label', T.yourName); codeBox.setAttribute('aria-label', T.roomCodeLabel);
+  fit();
+}
 
 // ---- Screen ---------------------------------------------------------------------------
 const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
@@ -91,21 +106,24 @@ function fit() {
   canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
   canvas.style.width = Math.round(W * scale) + 'px'; canvas.style.height = Math.round(H * scale) + 'px';
   canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * scale) / 2)) + 'px';
-  ctx.setTransform(r, 0, 0, r, 0, 0);
+  ctx.setTransform(rtl ? -r : r, 0, 0, r, rtl ? canvas.width : 0, 0);
   placed.clear();
 }
 const placed = new Map();
 function place(el, x, y, w, h, size) { // lays a real input over the canvas
   const key = [x, y, w, h].join(); if (placed.get(el) === key) return; placed.set(el, key);
-  const b = canvas.getBoundingClientRect();
+  const b = canvas.getBoundingClientRect(); if (rtl) x = W - x - w;
   Object.assign(el.style, { left: b.left + x * scale + 'px', top: b.top + y * scale + 'px', width: w * scale + 'px', height: h * scale + 'px', fontSize: Math.max(16, size * scale) + 'px' });
 }
-addEventListener('resize', fit); for (const el of [nameBox, codeBox]) el.addEventListener('blur', () => setTimeout(fit, 60)); fit();
+addEventListener('resize', fit); for (const el of [nameBox, codeBox]) el.addEventListener('blur', () => setTimeout(fit, 60));
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
-const fmt = n => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
+const fmt = n => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, T.thousands);
 function text(s, x, y, size, c, align = 'center', weight = 700) {
-  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textBaseline = 'middle';
+  if (!rtl) { ctx.direction = 'ltr'; ctx.textAlign = align; ctx.fillText(s, x, y); return; }
+  ctx.save(); ctx.translate(x, y); ctx.scale(-1, 1); ctx.direction = /[\u0600-\u06ff]/.test(s) ? 'rtl' : 'ltr';
+  ctx.textAlign = { left: 'right', right: 'left' }[align] || align; ctx.fillText(s, 0, 0); ctx.restore();
 }
 function lines(s, size, width, weight = 700) {
   ctx.font = `${weight} ${size}px ${FONT}`;
@@ -133,7 +151,7 @@ function shape(pts, fill, stroke = C.ink, lw = 4) { // a closed smooth or straig
 
 // ---- Marks: the four answers, the check and the cross --------------------------------------
 function mark(kind, x, y, s, c) {
-  ctx.save(); ctx.translate(x, y); ctx.scale(s / 20, s / 20);
+  ctx.save(); ctx.translate(x, y); ctx.scale(rtl ? -s / 20 : s / 20, s / 20);
   if (kind === 'sun') {
     let d = ''; for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8, r = i % 2 ? 12 : 20; d += (i ? 'L' : 'M') + (Math.cos(a) * r).toFixed(1) + ' ' + (Math.sin(a) * r).toFixed(1); }
     shape(d + 'Z', c, null);
@@ -219,7 +237,7 @@ const DRAW = {
 };
 function hero(kind, x, y, s, mood, t = 0) {
   const jump = mood === 'happy' && !calm ? Math.abs(Math.sin(t * 7)) * 16 : 0, sway = mood === 'think' && !calm ? Math.sin(t * 2 + x) * 0.02 : 0;
-  ctx.save(); ctx.translate(x, y - jump); ctx.rotate(sway); ctx.scale(s, s * (mood === 'sad' ? 0.94 : 1)); DRAW[HEROES[kind][0]](mood, t); ctx.restore();
+  ctx.save(); ctx.translate(x, y - jump); ctx.rotate(sway); ctx.scale(s, s * (mood === 'sad' ? 0.94 : 1)); DRAW[HEROES[kind]](mood, t); ctx.restore();
 }
 
 // ---- Input: keys by position, letters by their key (AZERTY and QWERTY), clicks on what is drawn
@@ -230,13 +248,13 @@ addEventListener('keydown', e => {
   if (e.target === nameBox || e.target === codeBox) { if (e.key !== 'Enter') return; e.target.blur(); }
   if (e.target === back) return;
   startAudio();
-  const k = e.key.toLowerCase(), code = k === 'm' ? 'KeyM' : k === 'p' ? 'KeyP' : e.code === 'KeyM' || e.code === 'KeyP' ? '' : e.code;
+  const k = e.key.toLowerCase(), code = k === 'm' ? 'KeyM' : k === 'p' ? 'KeyP' : (e.code === 'KeyM' || e.code === 'KeyP') && k < '\u0100' ? '' : e.code;
   if (!e.repeat && code) { down.add(code); hit.add(code); }
   if (code === 'Space' || code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', e => down.delete(e.code));
 addEventListener('blur', () => down.clear());
-function at(e) { const b = canvas.getBoundingClientRect(); return { x: (e.clientX - b.left) / scale, y: (e.clientY - b.top) / scale }; }
+function at(e) { const b = canvas.getBoundingClientRect(); const x = (e.clientX - b.left) / scale; return { x: rtl ? W - x : x, y: (e.clientY - b.top) / scale }; }
 canvas.addEventListener('pointerdown', e => { nameBox.blur(); codeBox.blur(); startAudio(); mouse = at(e); clicks.push(mouse); });
 canvas.addEventListener('pointermove', e => { mouse = at(e); canvas.style.cursor = ui.some(b => inside(b, mouse)) ? 'pointer' : 'default'; });
 canvas.addEventListener('pointerup', e => { startAudio(); if (e.pointerType !== 'mouse') mouse = { x: -1, y: -1 }; }); // phones allow sound only once the finger lifts
@@ -281,9 +299,11 @@ const SOUND = {
 // ---- What is kept between games -------------------------------------------------------------
 const KEY = 'le-grand-direct-stars', SAVE = 'le-grand-direct-save';
 const read = (k, d) => { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (e) { return d; } };
-const wins = read(KEY, { w0: [], w1: [], w2: [], wo: [] }), saved = read(SAVE, { name: '', hero: 0, level: 0, used: [], games: 0, best: 0 });
+const wins = read(KEY, { w0: [], w1: [], w2: [], wo: [] }), saved = read(SAVE, { name: '', hero: 0, level: 0, used: [], games: 0, best: 0, lang: '' });
 function keep() { try { localStorage.setItem(KEY, JSON.stringify(wins)); localStorage.setItem(SAVE, JSON.stringify(saved)); } catch (e) {} }
 nameBox.value = saved.name;
+speak(LANG.pick(params.get('lang'), saved.lang, navigator.language));
+const setLang = l => { saved.lang = l; SOUND.pick(); keepName(); speak(l); };
 
 // ---- The match ------------------------------------------------------------------------------
 // Solo: this page holds the match. Online: the phone that opened the room holds it, and sends
@@ -307,7 +327,7 @@ function newMatch(players) {
 function start() {
   keepName();
   const rivals = RULES.shuffle([0, 1, 2, 3, 4, 5].filter(h => h !== saved.hero), rng).slice(0, 3);
-  newMatch([{ name: saved.name || 'Toi', hero: saved.hero }, ...rivals.map(h => ({ name: HEROES[h][2], hero: h, bot: true }))]);
+  newMatch([{ name: saved.name || T.me, hero: saved.hero }, ...rivals.map(h => ({ name: T.bots[h], hero: h, bot: true }))]);
   look(match.view(0)); scene = 'play';
 }
 function answer(k) {
@@ -331,10 +351,9 @@ function look(v) { // the newest view; a new phase plays its sound
     if (view.phase === 'done') finish();
   }
 }
-const PLACES = ['', 'Tu remportes la partie !', 'Tu finis deuxième', 'Tu finis troisième', 'Tu finis quatrième', 'Tu finis cinquième', 'Tu finis sixième', 'Tu finis septième', 'Tu finis huitième'];
 function finish() {
   state.score = view.players[view.me].score;
-  state.rank = view.order.indexOf(view.me) + 1; state.won = state.rank === 1; state.end = 0; state.gained = PLACES[state.rank];
+  state.rank = view.order.indexOf(view.me) + 1; state.won = state.rank === 1; state.end = 0; state.gained = T.places[state.rank];
   state.record = state.score > saved.best; if (state.record) saved.best = state.score;
   if (state.won) wins[room ? 'wo' : 'w' + saved.level].push(1);
   keep(); (state.won ? SOUND.win : SOUND.board)(); scene = 'results';
@@ -342,7 +361,8 @@ function finish() {
 
 // ---- The room -------------------------------------------------------------------------------
 const MOST = 8, BEAT = 2, SILENCE = 9; // players, seconds between two signs of life, seconds before a phone counts as gone
-const tidy = (s, i) => String(s || '').replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 12) || 'Joueur ' + i;
+const tidy = (s, i) => String(s || '').replace(/[^\p{L}\p{M}\p{N} '-]/gu, '').trim().slice(0, 12) || 'Joueur ' + i; // the default travels in French, shown() translates it
+const shown = s => lang === 'fr' ? s : s.replace(/^Joueur (?=\d$)/, T.player + ' ');
 const here = () => room.members.filter(m => !m.away);
 const roomLink = () => location.protocol.startsWith('http') ? location.origin + location.pathname + '?salon=' + room.code : '';
 let lock = null;
@@ -357,7 +377,7 @@ function openRoom() {
     open(code) { if (room === mine) { room.code = code; scene = 'lobby'; SOUND.show(); stayAwake(); } },
     message(id, m) { if (room === mine) hear(id, m); },
     gone(id) { if (room === mine) part(id); },
-    error() { if (room === mine) lost('Le salon n\'a pas pu s\'ouvrir. Vérifie ta connexion, puis réessaie.'); },
+    error() { if (room === mine) lost(T.openFailed); },
   });
 }
 function hear(id, m) { // the host reads a phone's message; nothing in it is trusted
@@ -413,7 +433,7 @@ function hostBeat(dt) { // every step, whatever the scene
 
 function enterRoom(code) {
   code = NET.cleanCode(code);
-  if (!NET.isCode(code)) { state.note = 'Le code du salon a quatre lettres.'; scene = 'friends'; return; }
+  if (!NET.isCode(code)) { state.note = T.fourLetters; scene = 'friends'; return; }
   keepName(); state.note = ''; invited = '';
   let token = ''; try { token = sessionStorage.getItem('le-grand-direct-token') || ''; } catch (e) {}
   if (!token) { token = NET.token(); try { sessionStorage.setItem('le-grand-direct-token', token); } catch (e) {} }
@@ -429,14 +449,14 @@ function dial() {
     error(why) {
       if (room !== mine) return;
       room.dialling = false; room.up = false; room.retry = 3;
-      if (!room.known) lost(why === 'code' ? 'Aucun salon ouvert avec le code ' + room.code + '.' : 'La connexion n\'a pas abouti. Essaie un autre réseau, Wi-Fi ou mobile.');
+      if (!room.known) lost(why === 'code' ? T.noRoom(room.code) : T.noNetwork);
     },
   });
 }
 function receive(m) {
   room.quiet = 0; room.lostFor = 0;
-  if (m.k === 'full') { lost('Ce salon est complet : huit joueurs au plus.'); return; }
-  if (m.k === 'bye') { lost('L\'hôte a fermé le salon.'); return; }
+  if (m.k === 'full') { lost(T.full); return; }
+  if (m.k === 'bye') { lost(T.closed); return; }
   if (m.k === 'lobby' && Array.isArray(m.players)) {
     if (!room.known) SOUND.show();
     room.known = true; room.players = m.players; room.you = m.you; room.running = m.running;
@@ -456,7 +476,7 @@ function guestBeat(dt) {
   if (state.mine && (state.mine.wait += dt) > 1.5) { state.mine.wait = 0; room.link.send(state.mine); }
   if (!room.known) return;
   room.quiet += dt; if (room.quiet > 5) room.lostFor += dt;
-  if (room.lostFor > 60) { lost('La connexion avec le salon est perdue.'); return; }
+  if (room.lostFor > 60) { lost(T.lostRoom); return; }
   if (room.up && room.quiet > SILENCE) { room.link.close(); room.up = false; room.retry = 0; }
   if (!room.up && !room.dialling && (room.retry -= dt) <= 0) dial();
 }
@@ -470,10 +490,10 @@ function shut() { // leaves the room for good
 function lost(why) { shut(); reset(); state.note = why; scene = 'friends'; }
 function leave() { shut(); reset(); view = null; scene = 'title'; }
 function share() { // called from a real tap: phones only open their share sheet there
-  const url = roomLink(), words = 'Rejoins ma partie du Grand Direct, code ' + room.code;
+  const url = roomLink(), words = T.invite(room.code);
   if (navigator.share && url) { navigator.share({ title: 'Le Grand Direct', text: words, url }).catch(() => {}); return; }
-  const copied = () => { state.note = url ? 'Lien copié' : 'Code copié'; };
-  if (navigator.clipboard) navigator.clipboard.writeText(url || room.code).then(copied, () => { state.note = 'Donne ce code à tes amis.'; }); else state.note = 'Donne ce code à tes amis.';
+  const copied = () => { state.note = url ? T.linkCopied : T.codeCopied; };
+  if (navigator.clipboard) navigator.clipboard.writeText(url || room.code).then(copied, () => { state.note = T.giveCode; }); else state.note = T.giveCode;
 }
 
 // ---- Drawing the set ------------------------------------------------------------------------
@@ -493,7 +513,7 @@ function label(s, x, y, size, c, align, max) { // one line that shrinks to fit
 }
 function tagOn(p, x, y, k = 1) { // who plays on this phone, and which players are simulated
   const me = p.i === view.me; if (!me && !p.bot) return;
-  box(x - 31 * k, y - 13 * k, 62 * k, 26 * k, 13 * k, p.bot ? '#59639f' : C.gold); text(p.bot ? 'ORDI' : 'TOI', x, y + 1, 16 * k, p.bot ? '#fff' : C.ink);
+  box(x - 31 * k, y - 13 * k, 62 * k, 26 * k, 13 * k, p.bot ? '#59639f' : C.gold); label(p.bot ? T.cpuTag : T.meTag, x, y + 1, 16 * k, p.bot ? '#fff' : C.ink, 'center', 54 * k);
 }
 function moodOf(p) {
   if (p.away) return 'sad';
@@ -509,7 +529,7 @@ function desk(p, x, k, mood, lit) {
   shape(`M${x - 122 * k} 604 H${x + 122 * k} L${x + 104 * k} 712 H${x - 104 * k} Z`, DESKS[p.i], C.ink, 4);
   box(x - 130 * k, 594, 260 * k, 16, 8, lit ? C.gold : '#59639f', C.ink, 3);
   box(x - 96 * k, 622, 192 * k, 76, 10, C.ink);
-  label(p.away ? 'Absent' : p.name, x, 642, 22, p.away ? C.soft : C.cream, 'center', 180 * k);
+  label(p.away ? T.away : shown(p.name), x, 642, 22, p.away ? C.soft : C.cream, 'center', 180 * k);
   label(fmt(state.shown[p.i]), x, 676, 28, C.gold, 'center', 180 * k);
 }
 function stage() { // the wide set: everybody behind a desk
@@ -534,7 +554,7 @@ function tiles(top) { // the tall set: one tile per player, under the answers
     hero(p.hero, x, y, s, moodOf(p), state.t);
     if (reveal && !p.gain) { ctx.fillStyle = 'rgba(8,11,36,0.5)'; ctx.fillRect(x - w / 2, y - h + 46, w, h - 46); }
     box(x - w / 2 + 4, y, w - 8, 40, 10, DESKS[i], lit ? C.gold : i === view.me ? C.cream : C.ink, lit ? 5 : 3);
-    label(p.away ? 'Absent' : i === view.me ? 'Toi' : p.bot ? p.name + ' (ordi)' : p.name, x, y + 21, 26, '#fff', 'center', w - 26);
+    label(p.away ? T.away : i === view.me ? T.me : p.bot ? T.cpu(p.name) : shown(p.name), x, y + 21, 26, '#fff', 'center', w - 26);
     if (reveal) { chosen(p, x + w / 2 - 28, y - 24, 0.75); if (p.gain) { box(x - w / 2 + 4, y - 40, w - 60, 36, 8, C.ink); label(`+${fmt(p.gain)}`, x - 26, y - 21, 26, C.good, 'center', w - 68); } }
   });
 }
@@ -551,40 +571,41 @@ function pauseButton(x, y, s = 46) { // online nobody can stop the match, so the
 }
 function clockRing(x, y, r, lw) {
   const left = view.left, f = clamp(left / tune.answer_time), hot = view.phase === 'answer' && left <= 5;
+  ctx.save(); if (rtl) { ctx.translate(2 * x, 0); ctx.scale(-1, 1); } // a clock turns the same way everywhere
   ctx.lineWidth = lw; ctx.strokeStyle = '#36418f'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
-  ctx.strokeStyle = hot ? C.bad : C.gold; ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); if (f > 0) ctx.stroke();
+  ctx.strokeStyle = hot ? C.bad : C.gold; ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); if (f > 0) ctx.stroke(); ctx.restore();
   text(`${Math.ceil(left)}`, x, y + 2, r * 0.77, hot ? C.bad : C.cream);
 }
 function questionPanel() {
-  const q = view.question, last = view.index === view.total - 1, reveal = view.phase === 'reveal', me = view.players[view.me];
+  const q = say(view.question, lang), last = view.index === view.total - 1, reveal = view.phase === 'reveal', me = view.players[view.me];
   const b = tall ? { x: 20, y: 112, w: 680, h: 256 } : { x: 216, y: 20, w: 856, h: 172 }, cx = b.x + b.w / 2;
   if (tall) {
-    text(last ? 'Dernière question' : `Question ${view.index + 1} sur ${view.total}`, 24, 38, 32, last ? C.gold : C.cream, 'left'); text(q.theme, 24, 78, 28, C.gold, 'left');
+    text(last ? T.lastQuestion : T.questionOf(view.index + 1, view.total), 24, 38, 32, last ? C.gold : C.cream, 'left'); text(q.theme, 24, 78, 28, C.gold, 'left');
   } else {
     box(24, 20, 176, 172, 16, C.panel, C.edge);
-    text(last ? 'Dernière' : 'Question', 112, 48, 22, last ? C.gold : C.soft); text(`${view.index + 1} sur ${view.total}`, 112, 80, 30, C.cream); label(q.theme, 112, 120, 21, C.gold, 'center', 152);
+    text(last ? T.last : T.question, 112, 48, 22, last ? C.gold : C.soft); text(T.of(view.index + 1, view.total), 112, 80, 30, C.cream); label(q.theme, 112, 120, 21, C.gold, 'center', 152);
     for (let i = 0; i < 3; i++) mark('bolt', 84 + i * 28, 158, 13, i < q.level ? C.gold : '#4a559f');
   }
   box(b.x, b.y, b.w, b.h, 16, C.cream, C.gold, 5);
   if (reveal && q.why) {
     const got = view.players.filter(p => p.gain).length;
-    text(me.gain ? `Bien joué, +${fmt(me.gain)} points` : me.choice === null ? 'Trop tard, tu n\'as pas répondu' : 'Raté, ce n\'est pas ça', cx, b.y + (tall ? 38 : 34), tall ? 34 : 26, me.gain ? '#12743c' : '#b02a2a');
+    text(me.gain ? T.well(fmt(me.gain)) : me.choice === null ? T.late : T.missed, cx, b.y + (tall ? 38 : 34), tall ? 34 : 26, me.gain ? '#12743c' : '#b02a2a');
     para(q.why, cx, b.y + (tall ? 134 : 88), tall ? 28 : 24, C.ink, b.w - 40);
-    text(got === 0 ? 'Personne n\'a trouvé.' : got === 1 ? 'Une seule bonne réponse sur le plateau.' : `${got} bonnes réponses sur le plateau.`, cx, b.y + b.h - (tall ? 26 : 28), tall ? 28 : 20, '#4a5290');
+    text(T.found(got), cx, b.y + b.h - (tall ? 26 : 28), tall ? 28 : 20, '#4a5290');
   } else {
     const hint = tall && view.index === 0 && view.phase === 'answer';
     para(q.text, cx, b.y + b.h / 2 - (hint ? 24 : 0), tall ? 38 : 34, C.ink, b.w - 56);
-    if (hint) text(me.locked ? 'C\'est noté. On attend les autres.' : 'Touche ta réponse. Vite, c\'est plus de points.', cx, b.y + b.h - 28, 28, '#4a5290');
+    if (hint) text(me.locked ? T.noted : T.tapIt, cx, b.y + b.h - 28, 28, '#4a5290');
   }
   if (tall) {
     pauseButton(628, 20, 72); soundButton(544, 20, 72);
-    if (!reveal) clockRing(478, 56, 40, 10); else if (match) button('Suite', 396, 20, 136, 72, next, true, 30);
+    if (!reveal) clockRing(478, 56, 40, 10); else if (match) button(T.next, 396, 20, 136, 72, next, true, 30);
   } else { if (!reveal) clockRing(1146, 106, 52, 13); else nextButton(); }
 }
-function nextButton() { if (!match) return; button('Suite', 1090, 132, 178, 60, next); text('Entrée', 1148, 112, 18, C.soft); }
+function nextButton() { if (!match) return; button(T.next, 1090, 132, 178, 60, next); text(T.enter, 1148, 112, 18, C.soft); }
 function answerPanel() {
-  const q = view.question, me = view.players[view.me];
-  if (!q.options) { text('Les réponses arrivent...', W / 2, tall ? 600 : 302, tall ? 32 : 26, C.soft); return; }
+  const q = say(view.question, lang), me = view.players[view.me];
+  if (!q.options) { text(T.soonAnswers, W / 2, tall ? 600 : 302, tall ? 32 : 26, C.soft); return; }
   q.options.forEach((o, k) => {
     const x = tall ? 20 : k % 2 ? 648 : 24, y = tall ? 386 + k * 114 : k < 2 ? 210 : 308, w = tall ? 680 : 608, h = tall ? 102 : 86, my = y + h / 2, a = ANSWERS[k], open = q.good !== null, s = h - 20;
     const can = view.phase === 'answer' && !me.locked, over = can && zone(x, y, w, h, () => answer(k)), mine = me.choice === k, good = open && q.good === k;
@@ -601,7 +622,7 @@ function boardPanel() {
   const n = view.players.length, last = view.index === view.total - 1, top = Math.max(1, ...view.players.map(p => p.score)), go = ease((view.t - 0.9) / 0.9);
   const b = tall ? { x: 20, y: 112, w: 680, row: 104 } : { x: 140, y: 18, w: 940, row: n > 4 ? 72 : 76 }, h = b.row - 10, kh = h / 66;
   box(b.x, b.y, b.w, 76 + n * b.row, 20, '#151c58', C.gold, 4);
-  text(last ? 'Classement final' : `Classement après ${view.index + 1} question${view.index ? 's' : ''}`, b.x + b.w / 2, b.y + 34, tall ? 34 : 28, C.gold);
+  text(last ? T.finalBoard : T.boardAfter(view.index + 1), b.x + b.w / 2, b.y + 34, tall ? 34 : 28, C.gold);
   const x0 = b.x + (tall ? 14 : 24), w = b.w - (tall ? 28 : 48);
   for (const p of view.players) {
     const from = view.before.indexOf(p.i), to = view.order.indexOf(p.i), y = b.y + 66 + (from + (to - from) * go) * b.row, s = state.shown[p.i], me = p.i === view.me, my = y + h * 0.44, size = tall ? 32 : 26;
@@ -609,7 +630,7 @@ function boardPanel() {
     ctx.save(); ctx.beginPath(); ctx.roundRect(x0, y, w, h, 12); ctx.clip(); ctx.fillStyle = DESKS[p.i]; ctx.fillRect(x0, y + h - 10, w * s / top, 10); ctx.restore();
     text(`${view.t > 1.35 ? to + 1 : from + 1}`, x0 + 32, my, size + 6, C.cream);
     ctx.save(); ctx.beginPath(); ctx.rect(x0 + 56, y, 90, h - 10); ctx.clip(); hero(p.hero, x0 + 100, y + 72 * kh, 0.4 * kh, p.gain ? 'happy' : 'idle', 0); ctx.restore();
-    label(tall && me ? 'Toi' : tall && p.bot ? p.name + ' (ordi)' : p.name, x0 + 156, my, size, C.cream, 'left', tall ? 200 : 200);
+    label(tall && me ? T.me : tall && p.bot ? T.cpu(p.name) : shown(p.name), x0 + 156, my, size, C.cream, 'left', tall ? 200 : 200);
     if (!tall) tagOn(p, x0 + 396, my);
     const ax = tall ? x0 + 366 : x0 + 476;
     if (view.t > 1.8 && to !== from) shape(to < from ? `M${ax} ${my + 8} l11 -16 l11 16 Z` : `M${ax} ${my - 8} l11 16 l11 -16 Z`, to < from ? C.good : C.bad, null);
@@ -617,7 +638,7 @@ function boardPanel() {
     text(fmt(s), x0 + w - 18, my, size + 4, C.gold, 'right');
   }
   if (!tall) { nextButton(); return; }
-  text('Classement', 24, 56, 32, C.cream, 'left'); pauseButton(628, 20, 72); soundButton(544, 20, 72); if (match) button('Suite', 396, 20, 136, 72, next, true, 30);
+  text(T.board, 24, 56, 32, C.cream, 'left'); pauseButton(628, 20, 72); soundButton(544, 20, 72); if (match) button(T.next, 396, 20, 136, 72, next, true, 30);
 }
 function confetti() {
   if (calm) return;
@@ -626,27 +647,28 @@ function confetti() {
 function trouble() { // online: a silent host, or a phone that lost the room
   if (!room || room.role !== 'guest' || room.quiet < 5) return;
   const w = Math.min(W - 40, 640), y = H / 2 - 50; box(W / 2 - w / 2, y, w, 100, 16, C.cream, C.bad, 5);
-  text(room.up ? 'On attend le téléphone de l\'hôte...' : 'Connexion perdue, on réessaie...', W / 2, y + 50, 30, C.ink);
+  text(room.up ? T.waitHost : T.retry, W / 2, y + 50, 30, C.ink);
 }
 function leavingPanel() {
   if (!state.leaving) return;
   zone(0, 0, W, H, () => {}); ctx.fillStyle = 'rgba(4,6,22,0.8)'; ctx.fillRect(0, 0, W, H);
   const y = H / 2 - 150; box(W / 2 - 300, y, 600, 300, 20, C.panel, C.gold, 5);
-  text('Quitter la partie ?', W / 2, y + 60, 40, C.gold); text(room.role === 'host' ? 'Elle s\'arrête pour tout le monde.' : 'Les autres continuent sans toi.', W / 2, y + 120, 28, C.cream);
-  button('Rester', W / 2 - 270, y + 180, 260, 80, () => { state.leaving = false; }, true, 30); button('Quitter', W / 2 + 10, y + 180, 260, 80, leave, false, 30);
+  text(T.leaveAsk, W / 2, y + 60, 40, C.gold); text(room.role === 'host' ? T.leaveHost : T.leaveGuest, W / 2, y + 120, 28, C.cream);
+  button(T.stay, W / 2 - 270, y + 180, 260, 80, () => { state.leaving = false; }, true, 30); button(T.quit, W / 2 + 10, y + 180, 260, 80, leave, false, 30);
 }
 function bigButton(s, x, y, w, h, act, size) { const over = zone(x, y, w, h, act); box(x, y, w, h, 16, over ? '#e8544f' : '#d9433f', C.gold, 4); label(s, x + w / 2, y + h / 2 + 2, size, '#fff', 'center', w - 24); }
 
 let qr = { url: '', cells: null };
 function drawQr(x, y, s) { // the room's link as a QR code, dark on white with its quiet border, so any phone camera reads it
-  const url = roomLink();
+  const url = roomLink(); ctx.save();
+  if (rtl) { x = W - x - s; ctx.setTransform(canvas.width / W, 0, 0, canvas.width / W, 0, 0); } // never mirrored, or cameras could not read it
   if (qr.url !== url) { const q = qrcode(0, 'M'); q.addData(url); q.make(); qr = { url, cells: q }; }
   // every square a whole number of screen pixels, so the edges stay sharp when the code is small
   const n = qr.cells.getModuleCount(), k = canvas.width / W, px = Math.max(1, Math.floor(s * k / (n + 8))), c = px / k;
   const left = Math.round((x + (s - n * c) / 2) * k) / k, up = Math.round((y + (s - n * c) / 2) * k) / k;
   box(x, y, s, s, 10, '#fff'); ctx.fillStyle = '#000'; ctx.beginPath();
   for (let r = 0; r < n; r++) for (let j = 0; j < n; j++) if (qr.cells.isDark(r, j)) ctx.rect(left + j * c, up + r * c, c, c);
-  ctx.fill();
+  ctx.fill(); ctx.restore();
 }
 
 // ---- Scenes ---------------------------------------------------------------------------------
@@ -658,12 +680,12 @@ const setHero = h => { saved.hero = (h + 6) % 6; SOUND.pick(); }, setLevel = l =
 const scenes = {
   figures: {
     update(dt) { state.t += dt; },
-    draw() { backdrop(); text('Les six candidats', W / 2, 60, 34, C.gold); HEROES.forEach((h, i) => { const x = 120 + i * 208; hero(i, x, 330, 1, 'idle', 0); text(h[1], x, 356, 22, C.cream); hero(i, x, 610, 0.9, i % 2 ? 'sad' : 'happy', 0); }); },
+    draw() { backdrop(); text('Les six candidats', W / 2, 60, 34, C.gold); HEROES.forEach((h, i) => { const x = 120 + i * 208; hero(i, x, 330, 1, 'idle', 0); text(T.heroes[i], x, 356, 22, C.cream); hero(i, x, 610, 0.9, i % 2 ? 'sad' : 'happy', 0); }); },
   },
   title: {
     update(dt) {
       state.t += dt;
-      if (pressed('ArrowLeft')) setHero(saved.hero - 1); if (pressed('ArrowRight')) setHero(saved.hero + 1);
+      if (pressed('ArrowLeft')) setHero(saved.hero + (rtl ? 1 : -1)); if (pressed('ArrowRight')) setHero(saved.hero + (rtl ? -1 : 1));
       if (pressed('ArrowUp')) setLevel(saved.level + 1); if (pressed('ArrowDown')) setLevel(saved.level - 1);
       if (pressed('Enter') || pressed('Space')) (invited ? joinInvited : startMatch)();
     },
@@ -671,25 +693,26 @@ const scenes = {
       const o = tall ? (H - 1080) / 2 : 0;
       backdrop(); beam(W / 2, H - 20, tall ? 300 : 420, 0.16); if (!tall) { beam(200, 700, 200, 0.1); beam(1080, 700, 200, 0.1); }
       text('Le Grand Direct', W / 2, tall ? 150 + o * 0.6 : 70, tall ? 76 : 68, C.gold);
-      text(tall ? 'Dix questions, un seul gagnant' : 'Dix questions, un seul gagnant, seul ou entre amis', W / 2, tall ? 212 + o * 0.7 : 126, tall ? 30 : 24, C.cream);
-      text('Ton prénom', W / 2, tall ? 268 + o : 176, tall ? 28 : 20, C.soft);
+      text(tall ? T.slogan : T.sloganWide, W / 2, tall ? 212 + o * 0.7 : 126, tall ? 30 : 24, C.cream);
+      text(T.yourName, W / 2, tall ? 268 + o : 176, tall ? 28 : 20, C.soft);
       if (tall) place(nameBox, 180, 290 + o, 360, 72, 36); else place(nameBox, 500, 196, 280, 46, 24);
-      text('Ton candidat', W / 2, tall ? 398 + o : 272, tall ? 28 : 20, C.soft);
+      text(T.yourHero, W / 2, tall ? 398 + o : 272, tall ? 28 : 20, C.soft);
       HEROES.forEach((h, i) => {
         const x = tall ? 26 + i % 3 * 226 : 70 + i * 194, y = tall ? 422 + o + (i > 2 ? 204 : 0) : 292, w = tall ? 216 : 170, hh = tall ? 194 : 206, on = saved.hero === i, over = zone(x, y, w, hh, () => setHero(i));
         box(x, y, w, hh, 16, on ? '#35409a' : over ? '#27307a' : '#171e5c', on ? C.gold : '#3c49a8', on ? 6 : 3);
         ctx.save(); ctx.beginPath(); ctx.roundRect(x + 3, y + 3, w - 6, hh - 42, 13); ctx.clip(); hero(i, x + w / 2, y + hh - 36, tall ? 0.66 : 0.74, on ? 'happy' : 'idle', on ? state.t * 0.6 : 0); ctx.restore();
-        text(h[1], x + w / 2, y + hh - 19, tall ? 28 : 20, on ? C.gold : C.cream);
+        text(T.heroes[i], x + w / 2, y + hh - 19, tall ? 28 : 20, on ? C.gold : C.cream);
       });
       if (invited) {
-        text(`Tu es invité dans le salon ${invited}`, W / 2, tall ? 870 + o : 548, tall ? 32 : 24, C.cream);
-        bigButton('Rejoindre la partie', tall ? 110 : 440, tall ? 910 + o : 580, tall ? 500 : 400, tall ? 100 : 72, joinInvited, tall ? 40 : 30);
+        text(T.invited(invited), W / 2, tall ? 870 + o : 548, tall ? 32 : 24, C.cream);
+        bigButton(T.joinGame, tall ? 110 : 440, tall ? 910 + o : 580, tall ? 500 : 400, tall ? 100 : 72, joinInvited, tall ? 40 : 30);
       } else {
-        text('Niveau des ordinateurs, si tu joues seul', W / 2, tall ? 856 + o : 526, tall ? 28 : 20, C.soft);
-        LEVELS.forEach((l, i) => button(l, tall ? 26 + i * 226 : 380 + i * 180, tall ? 880 + o : 544, tall ? 216 : 160, tall ? 68 : 46, () => setLevel(i), saved.level === i, tall ? 30 : 22));
-        bigButton('Avec mes amis', tall ? 26 : 330, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, toFriends, tall ? 36 : 28); bigButton('Jouer seul', tall ? 365 : 650, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, startMatch, tall ? 36 : 28);
+        text(T.cpuLevel, W / 2, tall ? 856 + o : 526, tall ? 28 : 20, C.soft);
+        T.levels.forEach((l, i) => button(l, tall ? 26 + i * 226 : 380 + i * 180, tall ? 880 + o : 544, tall ? 216 : 160, tall ? 68 : 46, () => setLevel(i), saved.level === i, tall ? 30 : 22));
+        bigButton(T.withFriends, tall ? 26 : 330, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, toFriends, tall ? 36 : 28); bigButton(T.alone, tall ? 365 : 650, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, startMatch, tall ? 36 : 28);
       }
-      if (!tall) { text(`Entrée : ${invited ? 'rejoindre' : 'jouer seul'}   ·   1 à 4 : répondre   ·   P : pause   ·   M : son`, W / 2, 696, 19, C.soft); if (saved.best) text(`Record ${fmt(saved.best)}`, 1250, 696, 19, C.gold, 'right'); }
+      if (!tall) { text(T.keys(!!invited), W / 2, 696, 19, C.soft); if (saved.best) text(T.best(fmt(saved.best)), 1250, 696, 19, C.gold, 'right'); }
+      ['fr', 'en', 'ar'].forEach((l, i) => button(LANG.WORDS[l].tab, tall ? 340 + i * 96 : 1004 + i * 70, 16, tall ? 90 : 64, tall ? 72 : 46, () => setLang(l), lang === l, tall ? 30 : 22));
       if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
     },
   },
@@ -698,14 +721,14 @@ const scenes = {
     draw() {
       const y = tall ? H * 0.14 : 60, x = W / 2, k = tall ? 1 : 0.86;
       backdrop(); beam(x, H - 20, 380, 0.16);
-      text('Jouer avec mes amis', x, y, 58 * k, C.gold); text('Chacun sur son téléphone, de 2 à 8 joueurs', x, y + 66 * k, 30 * k, C.cream);
-      if (room) { text(room.role === 'host' ? 'Ouverture du salon...' : `Connexion au salon ${room.code}...`, x, y + 250 * k, 36, C.cream); button('Annuler', x - 150, y + 330 * k, 300, 80, () => lost(''), false, 32); return; }
-      bigButton('Créer un salon', x - 250, y + 124 * k, 500, 100 * k, openRoom, 40);
-      text('ou entre le code reçu', x, y + 284 * k, 30 * k, C.soft);
+      text(T.friends, x, y, 58 * k, C.gold); text(T.friendsSub, x, y + 66 * k, 30 * k, C.cream);
+      if (room) { text(room.role === 'host' ? T.opening : T.joining(room.code), x, y + 250 * k, 36, C.cream); button(T.cancel, x - 150, y + 330 * k, 300, 80, () => lost(''), false, 32); return; }
+      bigButton(T.create, x - 250, y + 124 * k, 500, 100 * k, openRoom, 40);
+      text(T.orCode, x, y + 284 * k, 30 * k, C.soft);
       place(codeBox, x - 150, y + 316 * k, 300, 88 * k, 48);
-      button('Rejoindre', x - 250, y + 426 * k, 500, 88 * k, () => enterRoom(codeBox.value), false, 36);
+      button(T.join, x - 250, y + 426 * k, 500, 88 * k, () => enterRoom(codeBox.value), false, 36);
       if (state.note) para(state.note, x, y + 566 * k, 30 * k, C.bad, Math.min(W - 60, 900));
-      button('Retour', tall ? x - 150 : 24, tall ? H - 120 : 24, tall ? 300 : 160, tall ? 80 : 56, () => { scene = 'title'; }, false, tall ? 32 : 24);
+      button(T.back, tall ? x - 150 : 24, tall ? H - 120 : 24, tall ? 300 : 160, tall ? 80 : 56, () => { scene = 'title'; }, false, tall ? 32 : 24);
     },
   },
   lobby: {
@@ -713,27 +736,27 @@ const scenes = {
     draw() {
       const host = room.role === 'host', list = host ? roster() : room.players, you = host ? 0 : room.you, y = tall ? 90 + (H - 1080) * 0.25 : 40, x = W / 2;
       backdrop(); beam(x, H - 20, 420, 0.14);
-      const link = roomLink(), cx = link ? x + 140 : x, shareText = state.note || (navigator.share && link ? 'Envoyer le lien' : link ? 'Copier le lien' : 'Copier le code'); // no address, no QR code: the page was opened from a file
+      const link = roomLink(), cx = link ? x + 140 : x, shareText = state.note || (navigator.share && link ? T.sendLink : link ? T.copyLink : T.copyCode); // no address, no QR code: the page was opened from a file
       if (link) { zone(x - 336, y - 24, 252, 252, () => { state.bigQr = true; }); drawQr(x - 336, y - 24, 252); }
-      text('Code du salon', cx, y, tall ? 32 : 26, C.soft);
-      [...room.code].forEach((c, i) => { const bx = cx - 196 + i * 100; box(bx, y + 26, 92, 104, 14, C.cream, C.gold, 5); text(c, bx + 46, y + 81, 68, C.ink); });
+      text(T.code, cx, y, tall ? 32 : 26, C.soft);
+      [...room.code].forEach((c, i) => { const bx = cx - 196 + (rtl ? 3 - i : i) * 100; box(bx, y + 26, 92, 104, 14, C.cream, C.gold, 5); text(c, bx + 46, y + 81, 68, C.ink); });
       state.share = state.bigQr ? null : { x: cx - 196, y: y + 154, w: 392, h: 76 }; button(shareText, cx - 196, y + 154, 392, 76, () => {}, false, 30);
-      text(list.length > 1 ? `${list.length} joueurs dans le salon` : 'Les prénoms de tes amis vont s\'afficher ici', x, y + 256, tall ? 30 : 24, C.cream);
+      text(list.length > 1 ? T.inRoom(list.length) : T.nobody, x, y + 256, tall ? 30 : 24, C.cream);
       list.forEach((p, i) => {
         const cols = tall ? 2 : 4, w = tall ? 330 : 290, h = tall ? 104 : 104, bx = x - cols * (w + 10) / 2 + i % cols * (w + 10) + 5, by = y + 284 + Math.floor(i / cols) * (h + 10);
         box(bx, by, w, h, 14, '#27307a', i === you ? C.gold : C.edge, i === you ? 5 : 3);
         ctx.save(); ctx.beginPath(); ctx.rect(bx + 4, by + 4, 96, h - 8); ctx.clip(); hero(p.hero, bx + 54, by + h + 18, 0.5, 'idle', 0); ctx.restore();
-        label(p.name, bx + 106, by + (i === 0 || i === you ? 38 : h / 2), 32, C.cream, 'left', w - 120);
-        if (i === 0 || i === you) text(i === you ? (i === 0 ? 'Toi, hôte' : 'Toi') : 'Hôte', bx + 106, by + 76, tall ? 28 : 22, C.gold, 'left');
+        label(shown(p.name), bx + 106, by + (i === 0 || i === you ? 38 : h / 2), 32, C.cream, 'left', w - 120);
+        if (i === 0 || i === you) text(i === you ? (i === 0 ? T.meHost : T.me) : T.host, bx + 106, by + 76, tall ? 28 : 22, C.gold, 'left');
       });
       const by = tall ? H - 220 : 590;
-      if (host) { if (list.length > 1) bigButton('Lancer la partie', x - 230, by, 460, tall ? 100 : 80, startOnline, 38); else text('Il faut au moins deux joueurs pour lancer.', x, by + 40, tall ? 30 : 26, C.soft); }
-      else para(room.running ? 'Une partie est en cours. Tu joueras la prochaine.' : `${list[0] ? list[0].name : 'L\'hôte'} va lancer la partie. Garde ton téléphone allumé.`, x, by + 40, tall ? 32 : 26, C.cream, W - 80);
-      button('Quitter', tall ? x - 130 : 24, tall ? H - 96 : 24, tall ? 260 : 160, tall ? 76 : 56, leave, false, tall ? 30 : 24); if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
+      if (host) { if (list.length > 1) bigButton(T.launch, x - 230, by, 460, tall ? 100 : 80, startOnline, 38); else text(T.needTwo, x, by + 40, tall ? 30 : 26, C.soft); }
+      else para(room.running ? T.running : T.soon(list[0] ? shown(list[0].name) : T.theHost), x, by + 40, tall ? 32 : 26, C.cream, W - 80);
+      button(T.quit, tall ? x - 130 : 24, tall ? H - 96 : 24, tall ? 260 : 160, tall ? 76 : 56, leave, false, tall ? 30 : 24); if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
       if (state.bigQr) { // held up for the whole table
         zone(0, 0, W, H, () => { state.bigQr = false; }); ctx.fillStyle = 'rgba(4,6,22,0.92)'; ctx.fillRect(0, 0, W, H);
-        const s = tall ? 640 : 540, top = tall ? H / 2 - 370 : 74; text('Scanne pour rejoindre la partie', x, top - 36, tall ? 38 : 30, C.gold); drawQr(x - s / 2, top, s);
-        text(`Code ${room.code}   ·   touche pour fermer`, x, top + s + 44, tall ? 32 : 26, C.cream);
+        const s = tall ? 640 : 540, top = tall ? H / 2 - 370 : 74; text(T.scan, x, top - 36, tall ? 38 : 30, C.gold); drawQr(x - s / 2, top, s);
+        text(T.closeQr(room.code), x, top + s + 44, tall ? 32 : 26, C.cream);
       }
       trouble();
     },
@@ -758,9 +781,9 @@ const scenes = {
       if (view.phase === 'board') { if (!tall && view.players.length < 5) stage(); boardPanel(); }
       else { if (tall) tiles(856); else stage(); questionPanel(); answerPanel(); }
       if (!tall && view.index === 0 && view.phase === 'answer') { // the first question teaches the game
-        box(280, 404, 720, 34, 12, C.gold); text(view.players[view.me].locked ? 'C\'est noté. Les autres répondent, leurs choix restent cachés.' : 'Clique ou tape 1 à 4. Plus tu réponds vite, plus tu marques.', W / 2, 422, 20, C.ink);
+        box(280, 404, 720, 34, 12, C.gold); text(view.players[view.me].locked ? T.notedWide : T.tapWide, W / 2, 422, 20, C.ink);
       }
-      if (view.phase === 'dark') { ctx.fillStyle = `rgba(4,6,22,${0.9 * ease(view.t / 0.35)})`; ctx.fillRect(0, 0, W, H); text('Et la bonne réponse est...', W / 2, H * 0.42, tall ? 44 : 40, C.gold); }
+      if (view.phase === 'dark') { ctx.fillStyle = `rgba(4,6,22,${0.9 * ease(view.t / 0.35)})`; ctx.fillRect(0, 0, W, H); text(T.suspense, W / 2, H * 0.42, tall ? 44 : 40, C.gold); }
       if (!tall) { pauseButton(1222, 16); soundButton(1222, 72); }
       trouble(); leavingPanel();
     },
@@ -768,8 +791,8 @@ const scenes = {
   pause: {
     update() { if (pressed('KeyP') || pressed('Escape') || pressed('Enter')) scene = 'play'; },
     draw() { // the question is hidden: a pause gives no extra time to think
-      const y = H / 2; backdrop(); text('Pause', W / 2, y - 140, 64, C.gold); text('La question est cachée jusqu\'à la reprise.', W / 2, y - 70, tall ? 30 : 24, C.cream);
-      button('Reprendre', W / 2 - 180, y - 20, 360, 76, () => { scene = 'play'; }, true, 30); button('Quitter la partie', W / 2 - 180, y + 72, 360, 76, leave, false, 30); if (tall) soundButton(632, 16, 72); else soundButton(1222, 72);
+      const y = H / 2; backdrop(); text(T.pause, W / 2, y - 140, 64, C.gold); text(T.hidden, W / 2, y - 70, tall ? 30 : 24, C.cream);
+      button(T.resume, W / 2 - 180, y - 20, 360, 76, () => { scene = 'play'; }, true, 30); button(T.leaveGame, W / 2 - 180, y + 72, 360, 76, leave, false, 30); if (tall) soundButton(632, 16, 72); else soundButton(1222, 72);
     },
   },
   results: {
@@ -779,7 +802,7 @@ const scenes = {
       const steps = tall ? [[360, 170], [130, 120], [590, 80]] : side ? [[560, 210], [320, 150], [800, 110]] : [[640, 210], [380, 150], [900, 110], [1130, 60]];
       backdrop();
       view.order.forEach((i, r) => {
-        const p = view.players[i], name = i === view.me && tall ? 'Toi' : p.name;
+        const p = view.players[i], name = i === view.me && tall ? T.me : shown(p.name);
         if (r >= steps.length) { // beyond the podium, a plain list
           const j = r - steps.length, lx = side ? 950 : 60, lw = side ? 310 : 600, ly = side ? 250 + j * 66 : base + 24 + j * 58;
           box(lx, ly, lw, side ? 58 : 50, 10, '#27307a', i === view.me ? C.gold : null, 3); const my = ly + (side ? 30 : 26);
@@ -788,17 +811,17 @@ const scenes = {
         const [x, h] = steps[r], y = base - h, hw = tall ? 106 : 112; beam(x, y, r ? 100 : 150, r ? 0.12 : 0.42);
         hero(p.hero, x, y, r ? 0.9 : 1.15, r === 0 ? 'happy' : r === n - 1 ? 'sad' : 'idle', state.t);
         shape(`M${x - hw} ${y} H${x + hw} V${tall ? base : 720} H${x - hw} Z`, DESKS[i], C.ink, 4); text(`${r + 1}`, x - hw + 26, y + 30, 34, '#fff');
-        label(name, x + 14, y + 26, tall ? 28 : 22, '#fff', 'center', hw * 2 - 70); label(`${fmt(p.score)} pts`, x + 14, y + 56, tall ? 28 : 20, '#fff', 'center', hw * 2 - 50); if (h > 100 && !tall) tagOn(p, x + 10, y + 86);
+        label(name, x + 14, y + 26, tall ? 28 : 22, '#fff', 'center', hw * 2 - 70); label(T.pts(fmt(p.score)), x + 14, y + 56, tall ? 28 : 20, '#fff', 'center', hw * 2 - 50); if (h > 100 && !tall) tagOn(p, x + 10, y + 86);
       });
       if (state.won) confetti();
-      const right = view.players[view.me].right, bilan = `${right} bonne${right > 1 ? 's' : ''} réponse${right > 1 ? 's' : ''} sur ${view.total}   ·   ${fmt(state.score)} points${state.record && !tall ? '   ·   ton record' : ''}`;
+      const right = view.players[view.me].right, bilan = T.total(right, view.total, fmt(state.score)) + (state.record && !tall ? '   ·   ' + T.record : '');
       label(state.gained, W / 2, tall ? 130 : 48, tall ? 54 : 44, C.gold, 'center', tall ? 660 : 700); label(bilan, W / 2, tall ? 184 : 98, tall ? 30 : 23, C.cream, 'center', tall ? 680 : 700);
       const guest = room && room.role === 'guest';
-      if (guest) label('L\'hôte peut lancer la revanche', tall ? W / 2 : 24, tall ? H - 130 : 52, tall ? 30 : 21, C.soft, tall ? 'center' : 'left', tall ? 680 : 270);
+      if (guest) label(T.hostAgain, tall ? W / 2 : 24, tall ? H - 130 : 52, tall ? 30 : 21, C.soft, tall ? 'center' : 'left', tall ? 680 : 270);
       if (state.end > 0.9) {
         const L = tall ? [30, H - 106, 320, 86] : [24, 24, 246, 56], R = tall ? [370, H - 106, 320, 86] : [24, guest ? 80 : 92, 246, 50], f = tall ? 34 : 22;
-        if (!guest) button(tall ? 'Revanche' : 'Revanche (Entrée)', ...L, again, true, f);
-        if (guest) button('Quitter', ...(tall ? [200, H - 106, 320, 86] : R), leave, false, f); else button(room ? 'Salon' : 'Changer', ...R, room ? toLobby : leave, false, f);
+        if (!guest) button(tall ? T.again : T.againKey, ...L, again, true, f);
+        if (guest) button(T.quit, ...(tall ? [200, H - 106, 320, 86] : R), leave, false, f); else button(room ? T.room : T.change, ...R, room ? toLobby : leave, false, f);
       }
       if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
       trouble();
