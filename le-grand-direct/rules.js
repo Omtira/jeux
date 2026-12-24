@@ -5,7 +5,10 @@
 // (view) qui cache la bonne réponse et les choix des autres jusqu'à la révélation : à l'étape en
 // ligne, les mêmes messages pourront venir des téléphones.
 (function (root) {
-  const PLAN = [1, 1, 1, 2, 2, 2, 2, 3, 3, 3]; // niveau de chaque question de la partie
+  // Les dix questions d'une partie : [niveau, thème]. Football et géographie d'abord ; l'histoire et la
+  // culture générale ont une question chacune, l'une facile, l'autre difficile, et échangent leur place (SWAP).
+  const F = 'Football', G = 'Géographie', H = 'Histoire', C = 'Culture générale';
+  const PLAN = [[1, F], [1, G], [1, H], [2, F], [2, G], [2, F], [2, G], [3, F], [3, G], [3, C]], SWAP = { [H]: C, [C]: H };
 
   function shuffle(list, rng) {
     const a = list.slice();
@@ -13,18 +16,20 @@
     return a;
   }
 
-  // Dix questions jamais posées tant qu'il en reste ; rend aussi la nouvelle liste des questions posées.
+  // Dix questions jamais posées tant qu'il en reste dans chaque groupe (niveau et thème) ; rend aussi la
+  // nouvelle liste des questions posées.
   function pickRound(all, used, rng) {
-    let seen = used.slice();
-    const pools = {};
-    for (const n of [1, 2, 3]) {
-      const level = all.filter(q => q.n === n), need = PLAN.filter(p => p === n).length;
-      let fresh = level.filter(q => !seen.includes(q.id));
-      if (fresh.length < need) { const ids = level.map(q => q.id); seen = seen.filter(id => !ids.includes(id)); fresh = level; }
-      pools[n] = shuffle(fresh, rng);
-    }
-    const round = PLAN.map(n => pools[n].pop());
-    return { round, used: seen.concat(round.map(q => q.id)) };
+    let seen = used.filter(id => all.some(q => q.id === id));
+    const group = ([n, t]) => all.filter(q => q.n === n && q.t === t), left = slot => group(slot).filter(q => !seen.includes(q.id)).length;
+    const other = PLAN.map(([n, t]) => [n, SWAP[t] || t]), room = plan => Math.min(...plan.filter(s => SWAP[s[1]]).map(left));
+    const gap = room(PLAN) - room(other), plan = gap > 0 || (gap === 0 && rng() < 0.5) ? PLAN : other;
+    const chosen = plan.map(slot => {
+      let fresh = group(slot).filter(q => !seen.includes(q.id));
+      if (!fresh.length) { const ids = group(slot).map(q => q.id); seen = seen.filter(id => !ids.includes(id)); fresh = group(slot); }
+      const q = fresh[Math.floor(rng() * fresh.length)]; seen.push(q.id); return q;
+    });
+    const round = [1, 2, 3].flatMap(n => shuffle(chosen.filter(q => q.n === n), rng)); // l'ordre des thèmes change à chaque partie
+    return { round, used: seen };
   }
 
   // cfg : un objet lu à chaque usage (answer_time, points_right...)

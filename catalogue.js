@@ -387,7 +387,7 @@ window.CATALOGUE = [
     titre: 'Le Grand Direct',
     dossier: 'le-grand-direct',
     image: 'img/le-grand-direct.png',
-    pitch: "Un quiz de plateau télé : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.",
+    pitch: "Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.",
     controles: 'Doigt, souris ou clavier · dès 10 ans',
     tags: ['Quiz', 'En ligne entre amis', 'De 2 à 8 joueurs'],
     ajoute: '2026-12-24',

@@ -7,12 +7,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Le Grand Direct</title>
-<meta name="description" content="Un quiz de plateau télé : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
+<meta name="description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
 <meta property="og:site_name" content="Catalogue de jeux">
 <meta property="og:title" content="Le Grand Direct">
-<meta property="og:description" content="Un quiz de plateau télé : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
+<meta property="og:description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
 <meta property="og:url" content="https://omtira.github.io/jeux/le-grand-direct/">
 <meta property="og:image" content="https://omtira.github.io/jeux/le-grand-direct/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -560,7 +560,7 @@ function questionPanel() {
     text(last ? 'Dernière question' : `Question ${view.index + 1} sur ${view.total}`, 24, 38, 32, last ? C.gold : C.cream, 'left'); text(q.theme, 24, 78, 28, C.gold, 'left');
   } else {
     box(24, 20, 176, 172, 16, C.panel, C.edge);
-    text(last ? 'Dernière' : 'Question', 112, 48, 22, last ? C.gold : C.soft); text(`${view.index + 1} sur ${view.total}`, 112, 80, 30, C.cream); text(q.theme, 112, 120, 21, C.gold);
+    text(last ? 'Dernière' : 'Question', 112, 48, 22, last ? C.gold : C.soft); text(`${view.index + 1} sur ${view.total}`, 112, 80, 30, C.cream); label(q.theme, 112, 120, 21, C.gold, 'center', 152);
     for (let i = 0; i < 3; i++) mark('bolt', 84 + i * 28, 158, 13, i < q.level ? C.gold : '#4a559f');
   }
   box(b.x, b.y, b.w, b.h, 16, C.cream, C.gold, 5);
