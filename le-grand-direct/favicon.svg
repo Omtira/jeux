@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a desk under a warm spotlight -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#141a48"/>
+  <path d="M32 6 L54 52 H10 Z" fill="#ffd98a" opacity="0.45"/>
+  <path d="M24 5 H40 L37 14 H27 Z" fill="#ffc247"/>
+  <path d="M35 18 L23 34 H31 L28 46 L42 28 H34 Z" fill="#fff6de" stroke="#141a48" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M12 46 H52 L47 58 H17 Z" fill="#f0625a"/>
+  <rect x="12" y="44" width="40" height="4" rx="2" fill="#ffc247"/>
+</svg>

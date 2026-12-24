@@ -1,0 +1,829 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Le suspense entre la réponse et la révélation donne-t-il envie de refaire une partie ? -->
+<!-- Date: 2026-12-24 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Le Grand Direct</title>
+<meta name="description" content="Un quiz de plateau télé : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Le Grand Direct">
+<meta property="og:description" content="Un quiz de plateau télé : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone. Ou seul contre trois ordinateurs.">
+<meta property="og:url" content="https://omtira.github.io/jeux/le-grand-direct/">
+<meta property="og:image" content="https://omtira.github.io/jeux/le-grand-direct/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Le Grand Direct">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/le-grand-direct/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0f2e; overflow: hidden; touch-action: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  #back {
+    position: fixed; top: 16px; left: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 15px; font: 700 17px 'Trebuchet MS', 'Segoe UI', sans-serif; color: #fff6de;
+    background: #27307a; border: 2px solid #ffc247; border-radius: 10px; text-decoration: none;
+  }
+  #back:hover { background: #35409a; }
+  #back:focus-visible, #name:focus-visible, #code:focus-visible { outline: 3px solid #ffc247; outline-offset: 3px; }
+  #name, #code {
+    position: fixed; z-index: 2; box-sizing: border-box; padding: 0 14px; text-align: center; color: #141a48;
+    background: #fff6de; border: 0; border-radius: 10px; font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; font-weight: 700;
+  }
+  #code { text-transform: uppercase; letter-spacing: 0.12em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Le Grand Direct, un quiz en dix questions"></canvas>
+<a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>Catalogue</a>
+<input id="name" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Ton prénom" placeholder="Ton prénom" hidden>
+<input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code du salon" hidden>
+<script src="config.js"></script>
+<script src="questions.js"></script>
+<script src="rules.js"></script>
+<script src="net.js"></script>
+<script>
+'use strict';
+// Le Grand Direct: a ten-question quiz on a TV set. The rules live in rules.js; this file only
+// sends messages to the match and draws the view it gives back.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
+const STEP = 1 / 60;
+let W = 1280, H = 720, tall = false; // wide: 1280x720; tall, a phone held upright: 720 wide, as high as the screen allows
+const FONT = "'Trebuchet MS', 'Segoe UI', Arial, sans-serif";
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let seed;
+function rng() {
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = [];
+
+// ---- Colours: night blue set, warm light, one colour per answer and per desk -------------
+const C = { night: '#0f1440', deep: '#0b0f2e', panel: '#1d2563', edge: '#3c49a8', cream: '#fff6de', soft: '#c3caf5', gold: '#ffc247', ink: '#141a48', good: '#5fe08f', bad: '#ff8f86' };
+const ANSWERS = [{ c: '#ffa53a', m: 'sun' }, { c: '#b99bff', m: 'moon' }, { c: '#3fd8cf', m: 'bolt' }, { c: '#ff8fb6', m: 'heart' }];
+const DESKS = ['#d9433f', '#2f7fd6', '#2f9a5c', '#9a4fc4', '#b5651d', '#1f8791', '#b8437f', '#5d6785'];
+const HEROES = [['renard', 'Le renard', 'Rusé'], ['robot', 'Le robot', 'Boulon'], ['hibou', 'Le hibou', 'Hulotte'], ['pieuvre', 'La pieuvre', 'Tentacule'], ['cactus', 'Le cactus', 'Piquant'], ['girafe', 'La girafe', 'Zéphyr']];
+const LEVELS = ['Débutant', 'Malin', 'Expert'];
+
+// ---- Screen ---------------------------------------------------------------------------
+const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+const back = document.getElementById('back'), nameBox = document.getElementById('name'), codeBox = document.getElementById('code');
+let scale = 1, seenW = 0;
+function fit() {
+  if ((document.activeElement === nameBox || document.activeElement === codeBox) && seenW === innerWidth) return; // a phone's keyboard is open
+  seenW = innerWidth; tall = innerWidth < innerHeight * 0.85; W = tall ? 720 : 1280; H = tall ? Math.round(Math.max(1080, Math.min(1560, 720 * innerHeight / innerWidth))) : 720;
+  scale = Math.min(innerWidth / W, innerHeight / H);
+  const r = scale * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  canvas.style.width = Math.round(W * scale) + 'px'; canvas.style.height = Math.round(H * scale) + 'px';
+  canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * scale) / 2)) + 'px';
+  ctx.setTransform(r, 0, 0, r, 0, 0);
+  placed.clear();
+}
+const placed = new Map();
+function place(el, x, y, w, h, size) { // lays a real input over the canvas
+  const key = [x, y, w, h].join(); if (placed.get(el) === key) return; placed.set(el, key);
+  const b = canvas.getBoundingClientRect();
+  Object.assign(el.style, { left: b.left + x * scale + 'px', top: b.top + y * scale + 'px', width: w * scale + 'px', height: h * scale + 'px', fontSize: Math.max(16, size * scale) + 'px' });
+}
+addEventListener('resize', fit); for (const el of [nameBox, codeBox]) el.addEventListener('blur', () => setTimeout(fit, 60)); fit();
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const fmt = n => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
+function text(s, x, y, size, c, align = 'center', weight = 700) {
+  ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y);
+}
+function lines(s, size, width, weight = 700) {
+  ctx.font = `${weight} ${size}px ${FONT}`;
+  const out = []; let line = '';
+  // French spacing: a mark never starts a line
+  for (const w of s.replace(/ ([?!:;»])/g, '\u00a0$1').replace(/« /g, '«\u00a0').split(' ')) {
+    if (line && ctx.measureText(line + ' ' + w).width > width) { out.push(line); line = w; } else line = line ? line + ' ' + w : w;
+  }
+  out.push(line); return out;
+}
+function para(s, x, y, size, c, width, align = 'center', gap = 1.25, weight = 700) { // centred on y
+  const l = lines(s, size, width, weight);
+  l.forEach((t, i) => text(t, x, y + (i - (l.length - 1) / 2) * size * gap, size, c, align, weight));
+}
+function box(x, y, w, h, r, fill, stroke, lw = 3) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+function shape(pts, fill, stroke = C.ink, lw = 4) { // a closed smooth or straight outline from path text
+  const p = new Path2D(pts); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (fill) { ctx.fillStyle = fill; ctx.fill(p); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(p); }
+}
+
+// ---- Marks: the four answers, the check and the cross --------------------------------------
+function mark(kind, x, y, s, c) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s / 20, s / 20);
+  if (kind === 'sun') {
+    let d = ''; for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8, r = i % 2 ? 12 : 20; d += (i ? 'L' : 'M') + (Math.cos(a) * r).toFixed(1) + ' ' + (Math.sin(a) * r).toFixed(1); }
+    shape(d + 'Z', c, null);
+  } else if (kind === 'moon') shape('M7 -18 A19 19 0 1 0 17 11 A15 15 0 0 1 7 -18 Z', c, null);
+  else if (kind === 'bolt') shape('M5 -20 L-13 4 H-2 L-6 20 L13 -5 H2 Z', c, null);
+  else if (kind === 'heart') shape('M0 18 C-26 0 -18 -18 -8 -17 C-3 -17 0 -12 0 -9 C0 -12 3 -17 8 -17 C18 -18 26 0 0 18 Z', c, null);
+  else if (kind === 'yes') shape('M-15 1 L-5 12 L16 -12', null, c, 7);
+  else if (kind === 'no') shape('M-12 -12 L12 12 M12 -12 L-12 12', null, c, 7);
+  ctx.restore();
+}
+
+// ---- The six candidates: each its own outline, drawn from the desk top up ------------------
+// mood: idle, think, locked, happy, sad
+function eyes(x, y, gap, r, mood, white = '#fff') {
+  for (const s of [-1, 1]) {
+    const ex = x + s * gap;
+    if (mood === 'happy') { shape(`M${ex - r} ${y + r * 0.4} Q${ex} ${y - r * 1.2} ${ex + r} ${y + r * 0.4}`, null, C.ink, 5); continue; }
+    ctx.fillStyle = white; ctx.beginPath(); ctx.ellipse(ex, y, r, r * 1.1, 0, 0, 7); ctx.fill(); ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.stroke();
+    const dx = mood === 'think' ? r * 0.3 : 0, dy = mood === 'think' ? -r * 0.45 : mood === 'sad' ? r * 0.45 : 0;
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(ex + dx, y + dy, r * 0.48, 0, 7); ctx.fill();
+    if (mood === 'sad') shape(`M${ex + s * r} ${y - r * 1.15} L${ex - s * r} ${y - r * 1.15 - 8}`, null, C.ink, 4); // inner ends up: sorry, not angry
+  }
+}
+function mouth(x, y, w, mood) {
+  if (mood === 'happy') shape(`M${x - w} ${y} H${x + w} Q${x} ${y + w * 1.8} ${x - w} ${y} Z`, '#8c2438', C.ink, 3);
+  else if (mood === 'sad') shape(`M${x - w * 0.8} ${y + 7} Q${x} ${y - 5} ${x + w * 0.8} ${y + 7}`, null, C.ink, 4);
+  else if (mood === 'think') shape(`M${x - w * 0.5} ${y + 3} H${x + w * 0.5}`, null, C.ink, 4);
+  else shape(`M${x - w * 0.8} ${y} Q${x} ${y + 9} ${x + w * 0.8} ${y}`, null, C.ink, 4);
+}
+const DRAW = {
+  renard(m) {
+    shape('M40 0 C95 -5 98 -70 66 -96 C74 -62 58 -40 34 -30 Z', '#f0833a'); shape('M66 -96 C80 -78 80 -66 74 -56 C70 -66 66 -72 68 -80 Z', C.cream, null);
+    shape('M-40 0 C-44 -40 -30 -66 0 -66 C30 -66 44 -40 40 0 Z', '#f0833a'); shape('M-18 0 C-22 -34 -12 -52 0 -52 C12 -52 22 -34 18 0 Z', C.cream, null);
+    shape('M-52 -122 L-50 -172 L-20 -146 L20 -146 L50 -172 L52 -122 C50 -92 22 -66 0 -58 C-22 -66 -50 -92 -52 -122 Z', '#f0833a');
+    shape('M-44 -134 L-43 -158 L-28 -145 Z M44 -134 L43 -158 L28 -145 Z', '#5a2a1c', null);
+    shape('M-50 -112 C-30 -104 -16 -96 0 -84 C16 -96 30 -104 50 -112 C46 -90 20 -66 0 -58 C-20 -66 -46 -90 -50 -112 Z', C.cream, null);
+    eyes(0, -118, 21, 9, m); shape('M-8 -88 H8 L0 -79 Z', C.ink, C.ink, 2); mouth(0, -74, 10, m);
+  },
+  robot(m, t) {
+    shape('M-62 0 V-44 H-46 V0 Z M62 0 V-44 H46 V0 Z', '#7f8fb0'); shape('M-46 0 V-62 H46 V0 Z', '#a9b8d6'); shape('M-26 -14 V-44 H26 V-14 Z', '#41507c', C.ink, 3);
+    [0, 1, 2].forEach(i => { ctx.fillStyle = (m === 'happy' || m === 'locked' || (t * 3 | 0) % 3 === i) ? C.gold : '#6b7aa6'; ctx.fillRect(-20 + i * 15, -34, 10, 10); });
+    shape('M-12 -62 V-74 H12 V-62 Z', '#7f8fb0'); shape('M0 -150 V-172', null, '#a9b8d6', 6); shape('M-9 -181 L0 -190 L9 -181 L0 -172 Z', m === 'sad' ? '#7f8fb0' : '#ff6f61', C.ink, 3);
+    shape('M-64 -128 V-96 H-54 V-128 Z M64 -128 V-96 H54 V-128 Z', '#7f8fb0'); shape('M-54 -150 H54 V-74 H-54 Z', '#a9b8d6'); shape('M-42 -140 H42 V-84 H-42 Z', '#d5f4f2', C.ink, 3);
+    eyes(0, -118, 20, 9, m); mouth(0, -99, 12, m);
+  },
+  hibou(m, t) {
+    const w = m === 'happy' ? -40 : 0;
+    shape(`M-56 -70 C-84 -60 -86 ${-24 + w * 2} -70 ${-6 + w * 2.4} C-60 -20 -52 -30 -50 -40 Z M56 -70 C84 -60 86 ${-24 + w * 2} 70 ${-6 + w * 2.4} C60 -20 52 -30 50 -40 Z`, '#6d4a35');
+    shape('M-58 0 C-70 -60 -66 -110 -56 -128 L-60 -166 L-26 -146 C-10 -150 10 -150 26 -146 L60 -166 L56 -128 C66 -110 70 -60 58 0 Z', '#94664a');
+    shape('M-36 0 C-42 -40 -28 -66 0 -66 C28 -66 42 -40 36 0 Z', '#e9cfa6', null);
+    for (let r = 0; r < 3; r++) for (let i = -1 - r % 2; i <= 1; i++) shape(`M${i * 20 + (r % 2 ? 10 : 0) - 7} ${-46 + r * 16} q7 9 14 0`, null, '#94664a', 3);
+    for (const s of [-1, 1]) { ctx.fillStyle = '#e9cfa6'; ctx.beginPath(); ctx.ellipse(s * 25, -108, 27, 29, 0, 0, 7); ctx.fill(); ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.stroke(); }
+    eyes(0, -108, 25, 16, m, '#ffe9a0'); shape('M-9 -94 L9 -94 L0 -74 Z', '#ffb03a', C.ink, 3); if (m === 'sad') mouth(0, -68, 10, m);
+  },
+  pieuvre(m, t) {
+    const a = calm ? 0 : Math.sin(t * 3) * 6, up = m === 'happy' ? -44 : 0;
+    ctx.lineCap = 'round';
+    for (const s of [-1, 1]) for (const [w, d, h] of [[92, 0, -52], [70, 18, -24]]) {
+      const p = `M${s * 26} -40 C${s * 60} ${-10 + up / 2} ${s * w} ${d - 10 + up} ${s * (w + 4)} ${h + up + a * s}`;
+      shape(p, null, C.ink, 25); shape(p, null, '#e0588f', 18);
+    }
+    shape('M-40 0 C-34 -20 -36 -34 -44 -50 C-84 -92 -60 -170 0 -170 C60 -170 84 -92 44 -50 C36 -34 34 -20 40 0 Z', '#e0588f');
+    shape('M-38 -130 C-32 -146 -20 -154 -8 -156', null, '#ffb7d2', 7); shape('M44 -92 l1 1 M52 -104 l1 1 M38 -78 l1 1', null, '#ffb7d2', 8);
+    eyes(0, -102, 22, 13, m); mouth(0, -70, 13, m);
+  },
+  cactus(m) {
+    const u = m === 'happy' ? -26 : m === 'sad' ? 22 : 0;
+    for (const s of [-1, 1]) { const p = `M${s * 26} -58 H${s * 58} V${-96 + u + (s > 0 ? 14 : 0)}`; shape(p, null, C.ink, 33); shape(p, null, '#3fa866', 26); }
+    shape('M-36 0 V-128 C-36 -178 36 -178 36 -128 V0 Z', '#3fa866');
+    for (const x of [-20, 0, 20]) shape(`M${x} -8 V-46`, null, '#2b8049', 3);
+    shape('M-28 -66 l-7 -3 M28 -74 l8 -2 M-29 -138 l-7 -4 M29 -136 l7 -4 M-58 -84 l-6 -3 M60 -74 l7 -2', null, C.cream, 3);
+    shape('M0 -166 C-20 -168 -26 -184 -14 -190 C-8 -200 8 -200 14 -190 C26 -184 20 -168 0 -166 Z', '#ff6fa0', C.ink, 3); shape('M-5 -180 l5 -5 l5 5 l-5 5 Z', C.gold, null);
+    eyes(0, -118, 15, 9, m); mouth(0, -96, 10, m);
+  },
+  girafe(m) {
+    shape('M-50 0 C-46 -34 -24 -44 -18 -60 L-14 -134 H18 L20 -60 C26 -44 46 -34 50 0 Z', '#f5c64f');
+    shape('M-8 -112 l12 -4 l4 12 l-10 6 Z M4 -88 l10 0 l0 14 l-11 -2 Z M-12 -72 l10 -4 l4 12 l-12 6 Z M-30 -20 l14 -8 l8 14 l-16 10 Z M12 -34 l14 6 l-2 14 l-16 -4 Z', '#b86e2c', null);
+    shape('M-20 -178 L-24 -204 M14 -178 L18 -204', null, C.ink, 13); shape('M-20 -178 L-24 -204 M14 -178 L18 -204', null, '#f5c64f', 7); shape('M-31 -207 h14 v-9 h-14 Z M11 -207 h14 v-9 h-14 Z', '#b86e2c', C.ink, 3);
+    shape('M-32 -164 L-66 -176 L-40 -148 Z M26 -164 L60 -176 L34 -148 Z', '#f5c64f');
+    shape('M-36 -166 C-34 -186 28 -186 30 -166 C32 -148 30 -140 34 -128 C36 -108 -42 -108 -40 -128 C-36 -140 -38 -150 -36 -166 Z', '#f5c64f'); shape('M-36 -128 C-32 -112 26 -112 30 -128 C20 -138 -26 -138 -36 -128 Z', '#f9e2ae', null);
+    eyes(-3, -158, 17, 9, m); mouth(-3, -127, 10, m);
+  },
+};
+function hero(kind, x, y, s, mood, t = 0) {
+  const jump = mood === 'happy' && !calm ? Math.abs(Math.sin(t * 7)) * 16 : 0, sway = mood === 'think' && !calm ? Math.sin(t * 2 + x) * 0.02 : 0;
+  ctx.save(); ctx.translate(x, y - jump); ctx.rotate(sway); ctx.scale(s, s * (mood === 'sad' ? 0.94 : 1)); DRAW[HEROES[kind][0]](mood, t); ctx.restore();
+}
+
+// ---- Input: keys by position, letters by their key (AZERTY and QWERTY), clicks on what is drawn
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code);
+let clicks = [], ui = [], mouse = { x: -1, y: -1 };
+addEventListener('keydown', e => {
+  if (e.target === nameBox || e.target === codeBox) { if (e.key !== 'Enter') return; e.target.blur(); }
+  if (e.target === back) return;
+  startAudio();
+  const k = e.key.toLowerCase(), code = k === 'm' ? 'KeyM' : k === 'p' ? 'KeyP' : e.code === 'KeyM' || e.code === 'KeyP' ? '' : e.code;
+  if (!e.repeat && code) { down.add(code); hit.add(code); }
+  if (code === 'Space' || code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('blur', () => down.clear());
+function at(e) { const b = canvas.getBoundingClientRect(); return { x: (e.clientX - b.left) / scale, y: (e.clientY - b.top) / scale }; }
+canvas.addEventListener('pointerdown', e => { nameBox.blur(); codeBox.blur(); startAudio(); mouse = at(e); clicks.push(mouse); });
+canvas.addEventListener('pointermove', e => { mouse = at(e); canvas.style.cursor = ui.some(b => inside(b, mouse)) ? 'pointer' : 'default'; });
+canvas.addEventListener('pointerup', e => { startAudio(); if (e.pointerType !== 'mouse') mouse = { x: -1, y: -1 }; }); // phones allow sound only once the finger lifts
+canvas.addEventListener('click', e => { if (scene === 'lobby' && state.share && inside(state.share, at(e))) share(); });
+codeBox.addEventListener('input', () => { codeBox.value = NET.cleanCode(codeBox.value); });
+const inside = (b, p) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+function zone(x, y, w, h, act) { const b = { x, y, w, h, act }; ui.push(b); return inside(b, mouse); } // drawn this frame, clickable next step
+function button(label, x, y, w, h, act, on = false, size = 24) {
+  const over = zone(x, y, w, h, act);
+  box(x, y, w, h, 12, on ? C.gold : over ? '#35409a' : C.panel, on ? C.cream : C.edge);
+  ctx.font = `700 ${size}px ${FONT}`; const lw = ctx.measureText(label).width; text(label, x + w / 2, y + h / 2 + 1, lw > w - 20 ? size * (w - 20) / lw : size, on ? C.ink : C.cream);
+}
+
+// ---- Audio ----------------------------------------------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)();
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'triangle', vol = 0.3, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime + delay, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+const SOUND = {
+  pick: () => tone(520, 0.08), lock: () => { tone(392, 0.1); tone(587, 0.14, 'triangle', 0.3, 0.07); }, other: () => tone(300, 0.06, 'triangle', 0.18),
+  show: () => [392, 494, 587].forEach((f, i) => tone(f, 0.16, 'triangle', 0.22, i * 0.06)), tick: () => tone(1100, 0.04, 'square', 0.09),
+  roll: k => tone(78 + k * 26, 0.07, 'sawtooth', 0.12 + k * 0.12),
+  right: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.32, i * 0.09)), wrong: () => { tone(233, 0.28, 'sawtooth', 0.15); tone(174, 0.45, 'sawtooth', 0.15, 0.2); },
+  board: () => [440, 554, 659].forEach((f, i) => tone(f, 0.12, 'square', 0.08, i * 0.1)),
+  win: () => [523, 523, 659, 784, 659, 784, 1047].forEach((f, i) => tone(f, 0.32, 'triangle', 0.32, i * 0.14)),
+};
+
+// ---- What is kept between games -------------------------------------------------------------
+const KEY = 'le-grand-direct-stars', SAVE = 'le-grand-direct-save';
+const read = (k, d) => { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (e) { return d; } };
+const wins = read(KEY, { w0: [], w1: [], w2: [], wo: [] }), saved = read(SAVE, { name: '', hero: 0, level: 0, used: [], games: 0, best: 0 });
+function keep() { try { localStorage.setItem(KEY, JSON.stringify(wins)); localStorage.setItem(SAVE, JSON.stringify(saved)); } catch (e) {} }
+nameBox.value = saved.name;
+
+// ---- The match ------------------------------------------------------------------------------
+// Solo: this page holds the match. Online: the phone that opened the room holds it, and sends
+// each player a view; the other phones only draw the views they receive.
+let scene, state, match = null, view = null;
+let room = null; // online: { role, code, members, link, you, ... }
+let invited = NET.cleanCode(params.get('salon')); if (!NET.isCode(invited)) invited = '';
+function reset() {
+  seed = (Number(params.get('seed')) || CONFIG.seed) + saved.games * 7919;
+  state = { t: 0, score: 0, rank: 0, phase: '', question: 0, won: false, gained: '', plans: [], shown: [], beat: -1, mine: null, leaving: false };
+}
+const keepName = () => { saved.name = nameBox.value.trim().slice(0, 12); keep(); };
+function newMatch(players) {
+  reset(); saved.games++;
+  const pick = RULES.pickRound(QUESTIONS, saved.used, rng); saved.used = pick.used; keep();
+  match = RULES.createMatch({ players, round: pick.round, rng, cfg: tune });
+  state.shown = players.map(() => 0);
+}
+function start() {
+  keepName();
+  const rivals = RULES.shuffle([0, 1, 2, 3, 4, 5].filter(h => h !== saved.hero), rng).slice(0, 3);
+  newMatch([{ name: saved.name || 'Toi', hero: saved.hero }, ...rivals.map(h => ({ name: HEROES[h][2], hero: h, bot: true }))]);
+  look(match.view(0)); scene = 'play';
+}
+function answer(k) {
+  if (state.leaving) return;
+  if (match) { if (match.send({ type: 'answer', player: 0, choice: k })) { SOUND.lock(); events.push('answer'); } return; }
+  const me = view.players[view.me];
+  if (view.phase !== 'answer' || me.locked || view.left <= 0) return;
+  state.mine = { k: 'answer', index: view.index, choice: k, at: view.t, wait: 0 };
+  room.link.send(state.mine); me.locked = true; me.choice = k; SOUND.lock(); events.push('answer');
+}
+function next() { if (match && match.send({ type: 'next' })) SOUND.pick(); }
+function look(v) { // the newest view; a new phase plays its sound
+  view = v;
+  if (view.phase !== state.phase || view.index + 1 !== state.question) {
+    state.phase = view.phase; state.question = view.index + 1; state.beat = -1;
+    const me = view.players[view.me];
+    if (view.phase === 'read') SOUND.show();
+    if (view.phase === 'answer' && !room) state.plans = [1, 2, 3].map(i => ({ i, ...RULES.planBot(saved.level, match.host.good, match.host.level, rng, tune) }));
+    if (view.phase === 'reveal') { (me.gain ? SOUND.right : SOUND.wrong)(); events.push(me.gain ? 'right' : 'wrong'); state.score = me.score; }
+    if (view.phase === 'board') SOUND.board();
+    if (view.phase === 'done') finish();
+  }
+}
+const PLACES = ['', 'Tu remportes la partie !', 'Tu finis deuxième', 'Tu finis troisième', 'Tu finis quatrième', 'Tu finis cinquième', 'Tu finis sixième', 'Tu finis septième', 'Tu finis huitième'];
+function finish() {
+  state.score = view.players[view.me].score;
+  state.rank = view.order.indexOf(view.me) + 1; state.won = state.rank === 1; state.end = 0; state.gained = PLACES[state.rank];
+  state.record = state.score > saved.best; if (state.record) saved.best = state.score;
+  if (state.won) wins[room ? 'wo' : 'w' + saved.level].push(1);
+  keep(); (state.won ? SOUND.win : SOUND.board)(); scene = 'results';
+}
+
+// ---- The room -------------------------------------------------------------------------------
+const MOST = 8, BEAT = 2, SILENCE = 9; // players, seconds between two signs of life, seconds before a phone counts as gone
+const tidy = (s, i) => String(s || '').replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 12) || 'Joueur ' + i;
+const here = () => room.members.filter(m => !m.away);
+const roomLink = () => location.protocol.startsWith('http') ? location.origin + location.pathname + '?salon=' + room.code : '';
+let lock = null;
+async function stayAwake() { try { if (room && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', stayAwake);
+
+function openRoom() {
+  keepName(); state.note = '';
+  room = { role: 'host', code: '', beat: 0, sent: '', match: 0, members: [{ id: null, name: tidy(saved.name, 1), hero: saved.hero, away: false, seat: null }] };
+  const mine = room;
+  room.link = NET.host({
+    open(code) { if (room === mine) { room.code = code; scene = 'lobby'; SOUND.show(); stayAwake(); } },
+    message(id, m) { if (room === mine) hear(id, m); },
+    gone(id) { if (room === mine) part(id); },
+    error() { if (room === mine) lost('Le salon n\'a pas pu s\'ouvrir. Vérifie ta connexion, puis réessaie.'); },
+  });
+}
+function hear(id, m) { // the host reads a phone's message; nothing in it is trusted
+  let p = room.members.find(x => x.id === id);
+  if (m.k === 'hello' && !p) {
+    const token = String(m.token || '').slice(0, 40); if (!token) return;
+    p = room.members.find(x => x.token === token);
+    if (p) { if (p.id && p.id !== id) room.link.drop(p.id); }
+    else {
+      if (room.members.length >= MOST) room.members = room.members.filter(x => !x.away || (match && x.seat !== null));
+      if (room.members.length >= MOST) { room.link.send(id, { k: 'full' }); room.link.drop(id); return; }
+      p = { token, seat: null }; room.members.push(p); SOUND.pick();
+    }
+    p.id = id; p.name = p.name || tidy(m.name, room.members.length); p.hero = HEROES[m.hero] ? m.hero : 0; p.away = false; p.quiet = 0;
+    if (match && p.seat !== null) match.send({ type: 'away', player: p.seat, away: false });
+    room.sent = ''; tellRoom(); return;
+  }
+  if (!p) return;
+  p.quiet = 0;
+  if (m.k === 'answer' && match && p.seat !== null && m.index === view.index) { if (match.send({ type: 'answer', player: p.seat, choice: m.choice, at: m.at })) SOUND.other(); }
+  if (m.k === 'bye') { room.link.drop(id); part(id); }
+}
+function part(id) { // a phone left or went silent: its seat waits for it, the others go on
+  const p = room.members.find(x => x.id === id); if (!p) return;
+  p.id = null; p.away = true;
+  if (match && p.seat !== null) match.send({ type: 'away', player: p.seat, away: true });
+  else room.members = room.members.filter(x => x !== p);
+  tellRoom();
+}
+const roster = () => room.members.filter(m => !m.away).map(m => ({ name: m.name, hero: m.hero }));
+function tellRoom() { // who is there; a player in the match gets views instead
+  const list = roster(), present = here();
+  for (const m of room.members) if (m.id && (!match || m.seat === null)) room.link.send(m.id, { k: 'lobby', players: list, you: present.indexOf(m), running: !!match });
+}
+function tellMatch() {
+  for (const m of room.members) if (m.id && m.seat !== null) room.link.send(m.id, { k: 'view', match: room.match, view: match.view(m.seat) });
+}
+function startOnline() {
+  room.members = here(); if (room.members.length < 2) { toLobby(); return; }
+  room.members.forEach((m, i) => { m.seat = i; });
+  newMatch(room.members.map(m => ({ name: m.name, hero: m.hero })));
+  room.match++; room.sent = ''; look(match.view(0)); scene = 'play';
+}
+function toLobby() {
+  match = null; reset(); room.members = here(); room.members.forEach(m => { m.seat = null; }); scene = 'lobby'; tellRoom();
+}
+function hostBeat(dt) { // every step, whatever the scene
+  room.beat += dt;
+  for (const m of room.members.slice()) if (m.id) { m.quiet += dt; if (m.quiet > SILENCE) { const id = m.id; room.link.drop(id); part(id); } }
+  if (match) { const v = match.view(0), sig = v.phase + v.index + v.players.map(p => (p.locked ? 'L' : '-') + (p.away ? 'A' : '-')).join(''); if (sig !== room.sent) { room.sent = sig; tellMatch(); } }
+  if (room.beat >= BEAT) { room.beat = 0; tellRoom(); if (match) tellMatch(); }
+}
+
+function enterRoom(code) {
+  code = NET.cleanCode(code);
+  if (!NET.isCode(code)) { state.note = 'Le code du salon a quatre lettres.'; scene = 'friends'; return; }
+  keepName(); state.note = ''; invited = '';
+  let token = ''; try { token = sessionStorage.getItem('le-grand-direct-token') || ''; } catch (e) {}
+  if (!token) { token = NET.token(); try { sessionStorage.setItem('le-grand-direct-token', token); } catch (e) {} }
+  room = { role: 'guest', code, token, players: [], you: -1, beat: 0, quiet: 0, match: 0, known: false, lostFor: 0 };
+  scene = 'friends'; dial();
+}
+function dial() {
+  const mine = room; room.dialling = true; room.up = false;
+  room.link = NET.join(room.code, {
+    open() { if (room !== mine) return; room.dialling = false; room.up = true; room.quiet = 0; room.link.send({ k: 'hello', token: room.token, name: saved.name, hero: saved.hero }); stayAwake(); },
+    message(m) { if (room === mine) receive(m); },
+    gone() { if (room === mine) { room.dialling = false; room.up = false; room.retry = 1; } },
+    error(why) {
+      if (room !== mine) return;
+      room.dialling = false; room.up = false; room.retry = 3;
+      if (!room.known) lost(why === 'code' ? 'Aucun salon ouvert avec le code ' + room.code + '.' : 'La connexion n\'a pas abouti. Essaie un autre réseau, Wi-Fi ou mobile.');
+    },
+  });
+}
+function receive(m) {
+  room.quiet = 0; room.lostFor = 0;
+  if (m.k === 'full') { lost('Ce salon est complet : huit joueurs au plus.'); return; }
+  if (m.k === 'bye') { lost('L\'hôte a fermé le salon.'); return; }
+  if (m.k === 'lobby' && Array.isArray(m.players)) {
+    if (!room.known) SOUND.show();
+    room.known = true; room.players = m.players; room.you = m.you; room.running = m.running;
+    if (scene !== 'lobby') { reset(); view = null; scene = 'lobby'; }
+  }
+  if (m.k === 'view' && m.view) {
+    room.known = true;
+    if (m.match !== room.match || scene === 'lobby' || scene === 'friends') { room.match = m.match; reset(); state.shown = m.view.players.map(p => m.view.phase === 'reveal' ? p.score - p.gain : p.score); scene = 'play'; }
+    const mine = state.mine, me = m.view.players[m.view.me];
+    if (mine && mine.index === m.view.index && m.view.phase === 'answer') { if (me.locked) state.mine = null; else { me.locked = true; me.choice = mine.choice; } } // our answer is still on its way
+    else state.mine = null;
+    look(m.view);
+  }
+}
+function guestBeat(dt) {
+  room.beat += dt; if (room.beat >= BEAT) { room.beat = 0; room.link.send({ k: 'ping' }); }
+  if (state.mine && (state.mine.wait += dt) > 1.5) { state.mine.wait = 0; room.link.send(state.mine); }
+  if (!room.known) return;
+  room.quiet += dt; if (room.quiet > 5) room.lostFor += dt;
+  if (room.lostFor > 60) { lost('La connexion avec le salon est perdue.'); return; }
+  if (room.up && room.quiet > SILENCE) { room.link.close(); room.up = false; room.retry = 0; }
+  if (!room.up && !room.dialling && (room.retry -= dt) <= 0) dial();
+}
+function shut() { // leaves the room for good
+  if (room) {
+    if (room.role === 'host') room.members.forEach(m => m.id && room.link.send(m.id, { k: 'bye' })); else room.link.send({ k: 'bye' });
+    room.link.close();
+  }
+  room = null; match = null; if (lock) { lock.release().catch(() => {}); lock = null; }
+}
+function lost(why) { shut(); reset(); state.note = why; scene = 'friends'; }
+function leave() { shut(); reset(); view = null; scene = 'title'; }
+function share() { // called from a real tap: phones only open their share sheet there
+  const url = roomLink(), words = 'Rejoins ma partie du Grand Direct, code ' + room.code;
+  if (navigator.share && url) { navigator.share({ title: 'Le Grand Direct', text: words, url }).catch(() => {}); return; }
+  const copied = () => { state.note = url ? 'Lien copié' : 'Code copié'; };
+  if (navigator.clipboard) navigator.clipboard.writeText(url || room.code).then(copied, () => { state.note = 'Donne ce code à tes amis.'; }); else state.note = 'Donne ce code à tes amis.';
+}
+
+// ---- Drawing the set ------------------------------------------------------------------------
+function backdrop() {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, C.deep); g.addColorStop(0.62, '#1b2468'); g.addColorStop(1, C.night);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#2a3584'; ctx.lineWidth = 6; // three arches of the set
+  for (const r of [250, 330, 410]) { ctx.beginPath(); ctx.ellipse(W / 2, H - 120, tall ? r * 0.9 : r * 1.6, tall ? r * 1.7 : r, 0, Math.PI, 0); ctx.stroke(); }
+  ctx.fillStyle = '#141b55'; ctx.beginPath(); ctx.ellipse(W / 2, H, W * 0.64, 130, 0, 0, 7); ctx.fill();
+}
+function beam(x, y, w, a, c = '255,217,138') { // a warm cone from the ceiling down to a desk
+  const g = ctx.createLinearGradient(0, 0, 0, y); g.addColorStop(0, `rgba(${c},${a})`); g.addColorStop(1, `rgba(${c},${a * 0.35})`);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - w * 0.2, 0); ctx.lineTo(x + w * 0.2, 0); ctx.lineTo(x + w, y); ctx.lineTo(x - w, y); ctx.closePath(); ctx.fill();
+}
+function label(s, x, y, size, c, align, max) { // one line that shrinks to fit
+  ctx.font = `700 ${size}px ${FONT}`; const w = ctx.measureText(s).width; text(s, x, y, w > max ? size * max / w : size, c, align);
+}
+function tagOn(p, x, y, k = 1) { // who plays on this phone, and which players are simulated
+  const me = p.i === view.me; if (!me && !p.bot) return;
+  box(x - 31 * k, y - 13 * k, 62 * k, 26 * k, 13 * k, p.bot ? '#59639f' : C.gold); text(p.bot ? 'ORDI' : 'TOI', x, y + 1, 16 * k, p.bot ? '#fff' : C.ink);
+}
+function moodOf(p) {
+  if (p.away) return 'sad';
+  if (view.phase === 'reveal' || view.phase === 'board') return p.gain ? 'happy' : 'sad';
+  return p.locked ? 'locked' : view.phase === 'answer' ? 'think' : 'idle';
+}
+function chosen(p, x, y, k) { // what a player had picked, shown at the reveal
+  box(x - 26 * k, y - 26 * k, 52 * k, 52 * k, 12 * k, p.choice === null ? '#59639f' : ANSWERS[p.choice].c, p.gain ? C.good : C.bad, 5);
+  if (p.choice === null) mark('no', x, y, 14 * k, C.cream); else mark(ANSWERS[p.choice].m, x, y, 17 * k, C.ink);
+}
+function desk(p, x, k, mood, lit) {
+  hero(p.hero, x, 604, 0.98 * k, mood, state.t);
+  shape(`M${x - 122 * k} 604 H${x + 122 * k} L${x + 104 * k} 712 H${x - 104 * k} Z`, DESKS[p.i], C.ink, 4);
+  box(x - 130 * k, 594, 260 * k, 16, 8, lit ? C.gold : '#59639f', C.ink, 3);
+  box(x - 96 * k, 622, 192 * k, 76, 10, C.ink);
+  label(p.away ? 'Absent' : p.name, x, 642, 22, p.away ? C.soft : C.cream, 'center', 180 * k);
+  label(fmt(state.shown[p.i]), x, 676, 28, C.gold, 'center', 180 * k);
+}
+function stage() { // the wide set: everybody behind a desk
+  const n = view.players.length, gap = Math.min(300, 1250 / n), k = gap / 300, seat = i => W / 2 + (i - (n - 1) / 2) * gap;
+  const reveal = view.phase === 'reveal', dark = view.phase === 'dark';
+  view.players.forEach((p, i) => { if (reveal ? p.gain : !dark) beam(seat(i), 600, 135 * k, reveal ? 0.6 : 0.13); });
+  view.players.forEach((p, i) => desk(p, seat(i), k, moodOf(p), reveal ? p.gain > 0 : p.locked));
+  if (reveal) view.players.forEach((p, i) => { // those who missed stay in the shade
+    if (!p.gain) { ctx.fillStyle = 'rgba(8,11,36,0.55)'; ctx.fillRect(seat(i) - gap / 2, 404, gap, 316); }
+    const s = Math.max(0.7, k);
+    chosen(p, seat(i) + 92 * k, 566, s);
+    if (p.gain) text(`+${fmt(p.gain)}`, seat(i) - (k < 0.8 ? 0 : 98), (k < 0.8 ? 420 : 572) - (calm ? 0 : ease(view.t) * 14), 26 * s, C.good);
+  });
+  if (!dark) view.players.forEach((p, i) => tagOn(p, seat(i) - 96 * k, reveal ? 588 : 578, Math.max(0.9, k)));
+}
+function tiles(top) { // the tall set: one tile per player, under the answers
+  const n = view.players.length, cols = Math.min(4, n), rows = Math.ceil(n / 4), w = Math.min(172, (W - 32) / cols), h = Math.min(300, (H - 12 - top) / rows);
+  const reveal = view.phase === 'reveal', s = Math.min(0.85, (h - 46) / 222);
+  view.players.forEach((p, i) => {
+    const inRow = i < 4 ? Math.min(4, n) : n - 4, x = W / 2 + (i % 4 - (inRow - 1) / 2) * w, y = top + (i >> 2) * h + h - 44, lit = reveal ? p.gain > 0 : p.locked;
+    if (lit) { ctx.fillStyle = 'rgba(255,217,138,0.28)'; ctx.beginPath(); ctx.moveTo(x - 20, y - h + 46); ctx.lineTo(x + 20, y - h + 46); ctx.lineTo(x + w / 2 - 6, y); ctx.lineTo(x - w / 2 + 6, y); ctx.fill(); }
+    hero(p.hero, x, y, s, moodOf(p), state.t);
+    if (reveal && !p.gain) { ctx.fillStyle = 'rgba(8,11,36,0.5)'; ctx.fillRect(x - w / 2, y - h + 46, w, h - 46); }
+    box(x - w / 2 + 4, y, w - 8, 40, 10, DESKS[i], lit ? C.gold : i === view.me ? C.cream : C.ink, lit ? 5 : 3);
+    label(p.away ? 'Absent' : i === view.me ? 'Toi' : p.bot ? p.name + ' (ordi)' : p.name, x, y + 21, 26, '#fff', 'center', w - 26);
+    if (reveal) { chosen(p, x + w / 2 - 28, y - 24, 0.75); if (p.gain) { box(x - w / 2 + 4, y - 40, w - 60, 36, 8, C.ink); label(`+${fmt(p.gain)}`, x - 26, y - 21, 26, C.good, 'center', w - 68); } }
+  });
+}
+function soundButton(x, y, s = 46) {
+  const over = zone(x, y, s, s, () => setMuted(!muted)); box(x, y, s, s, 10, over ? '#35409a' : C.panel);
+  ctx.save(); ctx.translate(x, y); ctx.scale(s / 46, s / 46);
+  shape('M10 18 h7 l9 -8 v26 l-9 -8 h-7 Z', C.cream, null);
+  shape(muted ? 'M31 18 l9 10 M40 18 l-9 10' : 'M31 16 q6 7 0 14 M36 12 q9 11 0 22', null, muted ? C.bad : C.cream, 3); ctx.restore();
+}
+function pauseButton(x, y, s = 46) { // online nobody can stop the match, so the same corner leaves it
+  const over = zone(x, y, s, s, () => { if (room) state.leaving = true; else scene = 'pause'; }); box(x, y, s, s, 10, over ? '#35409a' : C.panel);
+  if (room) { mark('no', x + s / 2, y + s / 2, s * 0.32, C.cream); return; }
+  ctx.fillStyle = C.cream; ctx.fillRect(x + s * 0.3, y + s * 0.26, s * 0.13, s * 0.48); ctx.fillRect(x + s * 0.57, y + s * 0.26, s * 0.13, s * 0.48);
+}
+function clockRing(x, y, r, lw) {
+  const left = view.left, f = clamp(left / tune.answer_time), hot = view.phase === 'answer' && left <= 5;
+  ctx.lineWidth = lw; ctx.strokeStyle = '#36418f'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
+  ctx.strokeStyle = hot ? C.bad : C.gold; ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); if (f > 0) ctx.stroke();
+  text(`${Math.ceil(left)}`, x, y + 2, r * 0.77, hot ? C.bad : C.cream);
+}
+function questionPanel() {
+  const q = view.question, last = view.index === view.total - 1, reveal = view.phase === 'reveal', me = view.players[view.me];
+  const b = tall ? { x: 20, y: 112, w: 680, h: 256 } : { x: 216, y: 20, w: 856, h: 172 }, cx = b.x + b.w / 2;
+  if (tall) {
+    text(last ? 'Dernière question' : `Question ${view.index + 1} sur ${view.total}`, 24, 38, 32, last ? C.gold : C.cream, 'left'); text(q.theme, 24, 78, 28, C.gold, 'left');
+  } else {
+    box(24, 20, 176, 172, 16, C.panel, C.edge);
+    text(last ? 'Dernière' : 'Question', 112, 48, 22, last ? C.gold : C.soft); text(`${view.index + 1} sur ${view.total}`, 112, 80, 30, C.cream); text(q.theme, 112, 120, 21, C.gold);
+    for (let i = 0; i < 3; i++) mark('bolt', 84 + i * 28, 158, 13, i < q.level ? C.gold : '#4a559f');
+  }
+  box(b.x, b.y, b.w, b.h, 16, C.cream, C.gold, 5);
+  if (reveal && q.why) {
+    const got = view.players.filter(p => p.gain).length;
+    text(me.gain ? `Bien joué, +${fmt(me.gain)} points` : me.choice === null ? 'Trop tard, tu n\'as pas répondu' : 'Raté, ce n\'est pas ça', cx, b.y + (tall ? 38 : 34), tall ? 34 : 26, me.gain ? '#12743c' : '#b02a2a');
+    para(q.why, cx, b.y + (tall ? 134 : 88), tall ? 28 : 24, C.ink, b.w - 40);
+    text(got === 0 ? 'Personne n\'a trouvé.' : got === 1 ? 'Une seule bonne réponse sur le plateau.' : `${got} bonnes réponses sur le plateau.`, cx, b.y + b.h - (tall ? 26 : 28), tall ? 28 : 20, '#4a5290');
+  } else {
+    const hint = tall && view.index === 0 && view.phase === 'answer';
+    para(q.text, cx, b.y + b.h / 2 - (hint ? 24 : 0), tall ? 38 : 34, C.ink, b.w - 56);
+    if (hint) text(me.locked ? 'C\'est noté. On attend les autres.' : 'Touche ta réponse. Vite, c\'est plus de points.', cx, b.y + b.h - 28, 28, '#4a5290');
+  }
+  if (tall) {
+    pauseButton(628, 20, 72); soundButton(544, 20, 72);
+    if (!reveal) clockRing(478, 56, 40, 10); else if (match) button('Suite', 396, 20, 136, 72, next, true, 30);
+  } else { if (!reveal) clockRing(1146, 106, 52, 13); else nextButton(); }
+}
+function nextButton() { if (!match) return; button('Suite', 1090, 132, 178, 60, next); text('Entrée', 1148, 112, 18, C.soft); }
+function answerPanel() {
+  const q = view.question, me = view.players[view.me];
+  if (!q.options) { text('Les réponses arrivent...', W / 2, tall ? 600 : 302, tall ? 32 : 26, C.soft); return; }
+  q.options.forEach((o, k) => {
+    const x = tall ? 20 : k % 2 ? 648 : 24, y = tall ? 386 + k * 114 : k < 2 ? 210 : 308, w = tall ? 680 : 608, h = tall ? 102 : 86, my = y + h / 2, a = ANSWERS[k], open = q.good !== null, s = h - 20;
+    const can = view.phase === 'answer' && !me.locked, over = can && zone(x, y, w, h, () => answer(k)), mine = me.choice === k, good = open && q.good === k;
+    ctx.globalAlpha = open && !good && !mine ? 0.45 : view.phase === 'answer' && me.locked && !mine ? 0.65 : 1;
+    box(x, y, w, h, 16, good ? '#1f7a48' : over ? '#35409a' : C.panel, good ? C.good : mine ? C.cream : a.c, good || mine ? 6 : 4);
+    box(x + 10, y + 10, s, s, 12, a.c); mark(a.m, x + 10 + s / 2, my, s * 0.32, C.ink);
+    label(o, x + s + 30, my + 2, tall ? 36 : 30, C.cream, 'left', w - s - 130);
+    if (!tall) text(`${k + 1}`, x + w - 28, my + 2, 24, a.c);
+    if (good) mark('yes', x + w - (tall ? 44 : 70), my, 20, C.cream); else if (open && mine) mark('no', x + w - (tall ? 44 : 70), my, 18, C.bad);
+    ctx.globalAlpha = 1;
+  });
+}
+function boardPanel() {
+  const n = view.players.length, last = view.index === view.total - 1, top = Math.max(1, ...view.players.map(p => p.score)), go = ease((view.t - 0.9) / 0.9);
+  const b = tall ? { x: 20, y: 112, w: 680, row: 104 } : { x: 140, y: 18, w: 940, row: n > 4 ? 72 : 76 }, h = b.row - 10, kh = h / 66;
+  box(b.x, b.y, b.w, 76 + n * b.row, 20, '#151c58', C.gold, 4);
+  text(last ? 'Classement final' : `Classement après ${view.index + 1} question${view.index ? 's' : ''}`, b.x + b.w / 2, b.y + 34, tall ? 34 : 28, C.gold);
+  const x0 = b.x + (tall ? 14 : 24), w = b.w - (tall ? 28 : 48);
+  for (const p of view.players) {
+    const from = view.before.indexOf(p.i), to = view.order.indexOf(p.i), y = b.y + 66 + (from + (to - from) * go) * b.row, s = state.shown[p.i], me = p.i === view.me, my = y + h * 0.44, size = tall ? 32 : 26;
+    box(x0, y, w, h, 12, '#27307a', me ? C.gold : null, 3);
+    ctx.save(); ctx.beginPath(); ctx.roundRect(x0, y, w, h, 12); ctx.clip(); ctx.fillStyle = DESKS[p.i]; ctx.fillRect(x0, y + h - 10, w * s / top, 10); ctx.restore();
+    text(`${view.t > 1.35 ? to + 1 : from + 1}`, x0 + 32, my, size + 6, C.cream);
+    ctx.save(); ctx.beginPath(); ctx.rect(x0 + 56, y, 90, h - 10); ctx.clip(); hero(p.hero, x0 + 100, y + 72 * kh, 0.4 * kh, p.gain ? 'happy' : 'idle', 0); ctx.restore();
+    label(tall && me ? 'Toi' : tall && p.bot ? p.name + ' (ordi)' : p.name, x0 + 156, my, size, C.cream, 'left', tall ? 200 : 200);
+    if (!tall) tagOn(p, x0 + 396, my);
+    const ax = tall ? x0 + 366 : x0 + 476;
+    if (view.t > 1.8 && to !== from) shape(to < from ? `M${ax} ${my + 8} l11 -16 l11 16 Z` : `M${ax} ${my - 8} l11 16 l11 -16 Z`, to < from ? C.good : C.bad, null);
+    if (p.gain) text(`+${fmt(p.gain)}`, x0 + w - (tall ? 146 : 226), my, tall ? 28 : 24, C.good, 'right');
+    text(fmt(s), x0 + w - 18, my, size + 4, C.gold, 'right');
+  }
+  if (!tall) { nextButton(); return; }
+  text('Classement', 24, 56, 32, C.cream, 'left'); pauseButton(628, 20, 72); soundButton(544, 20, 72); if (match) button('Suite', 396, 20, 136, 72, next, true, 30);
+}
+function confetti() {
+  if (calm) return;
+  for (let i = 0; i < 70; i++) { const x = (i * 197 + Math.sin(state.end * 2 + i) * 30) % W, y = (i * 83 + state.end * (90 + i % 5 * 26)) % (H + 40) - 20; ctx.save(); ctx.translate(x, y); ctx.rotate(state.end * 3 + i); ctx.fillStyle = [...ANSWERS.map(a => a.c), C.gold][i % 5]; ctx.fillRect(-6, -3, 12, 7); ctx.restore(); }
+}
+function trouble() { // online: a silent host, or a phone that lost the room
+  if (!room || room.role !== 'guest' || room.quiet < 5) return;
+  const w = Math.min(W - 40, 640), y = H / 2 - 50; box(W / 2 - w / 2, y, w, 100, 16, C.cream, C.bad, 5);
+  text(room.up ? 'On attend le téléphone de l\'hôte...' : 'Connexion perdue, on réessaie...', W / 2, y + 50, 30, C.ink);
+}
+function leavingPanel() {
+  if (!state.leaving) return;
+  zone(0, 0, W, H, () => {}); ctx.fillStyle = 'rgba(4,6,22,0.8)'; ctx.fillRect(0, 0, W, H);
+  const y = H / 2 - 150; box(W / 2 - 300, y, 600, 300, 20, C.panel, C.gold, 5);
+  text('Quitter la partie ?', W / 2, y + 60, 40, C.gold); text(room.role === 'host' ? 'Elle s\'arrête pour tout le monde.' : 'Les autres continuent sans toi.', W / 2, y + 120, 28, C.cream);
+  button('Rester', W / 2 - 270, y + 180, 260, 80, () => { state.leaving = false; }, true, 30); button('Quitter', W / 2 + 10, y + 180, 260, 80, leave, false, 30);
+}
+function bigButton(s, x, y, w, h, act, size) { const over = zone(x, y, w, h, act); box(x, y, w, h, 16, over ? '#e8544f' : '#d9433f', C.gold, 4); label(s, x + w / 2, y + h / 2 + 2, size, '#fff', 'center', w - 24); }
+
+// ---- Scenes ---------------------------------------------------------------------------------
+const startMatch = () => { SOUND.pick(); start(); };
+const toFriends = () => { keepName(); SOUND.pick(); state.note = ''; scene = 'friends'; };
+const joinInvited = () => { SOUND.pick(); enterRoom(invited); };
+const again = () => { SOUND.pick(); if (!room) start(); else if (room.role === 'host') startOnline(); };
+const setHero = h => { saved.hero = (h + 6) % 6; SOUND.pick(); }, setLevel = l => { saved.level = clamp(l, 0, 2); SOUND.pick(); };
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() { backdrop(); text('Les six candidats', W / 2, 60, 34, C.gold); HEROES.forEach((h, i) => { const x = 120 + i * 208; hero(i, x, 330, 1, 'idle', 0); text(h[1], x, 356, 22, C.cream); hero(i, x, 610, 0.9, i % 2 ? 'sad' : 'happy', 0); }); },
+  },
+  title: {
+    update(dt) {
+      state.t += dt;
+      if (pressed('ArrowLeft')) setHero(saved.hero - 1); if (pressed('ArrowRight')) setHero(saved.hero + 1);
+      if (pressed('ArrowUp')) setLevel(saved.level + 1); if (pressed('ArrowDown')) setLevel(saved.level - 1);
+      if (pressed('Enter') || pressed('Space')) (invited ? joinInvited : startMatch)();
+    },
+    draw() {
+      const o = tall ? (H - 1080) / 2 : 0;
+      backdrop(); beam(W / 2, H - 20, tall ? 300 : 420, 0.16); if (!tall) { beam(200, 700, 200, 0.1); beam(1080, 700, 200, 0.1); }
+      text('Le Grand Direct', W / 2, tall ? 150 + o * 0.6 : 70, tall ? 76 : 68, C.gold);
+      text(tall ? 'Dix questions, un seul gagnant' : 'Dix questions, un seul gagnant, seul ou entre amis', W / 2, tall ? 212 + o * 0.7 : 126, tall ? 30 : 24, C.cream);
+      text('Ton prénom', W / 2, tall ? 268 + o : 176, tall ? 28 : 20, C.soft);
+      if (tall) place(nameBox, 180, 290 + o, 360, 72, 36); else place(nameBox, 500, 196, 280, 46, 24);
+      text('Ton candidat', W / 2, tall ? 398 + o : 272, tall ? 28 : 20, C.soft);
+      HEROES.forEach((h, i) => {
+        const x = tall ? 26 + i % 3 * 226 : 70 + i * 194, y = tall ? 422 + o + (i > 2 ? 204 : 0) : 292, w = tall ? 216 : 170, hh = tall ? 194 : 206, on = saved.hero === i, over = zone(x, y, w, hh, () => setHero(i));
+        box(x, y, w, hh, 16, on ? '#35409a' : over ? '#27307a' : '#171e5c', on ? C.gold : '#3c49a8', on ? 6 : 3);
+        ctx.save(); ctx.beginPath(); ctx.roundRect(x + 3, y + 3, w - 6, hh - 42, 13); ctx.clip(); hero(i, x + w / 2, y + hh - 36, tall ? 0.66 : 0.74, on ? 'happy' : 'idle', on ? state.t * 0.6 : 0); ctx.restore();
+        text(h[1], x + w / 2, y + hh - 19, tall ? 28 : 20, on ? C.gold : C.cream);
+      });
+      if (invited) {
+        text(`Tu es invité dans le salon ${invited}`, W / 2, tall ? 870 + o : 548, tall ? 32 : 24, C.cream);
+        bigButton('Rejoindre la partie', tall ? 110 : 440, tall ? 910 + o : 580, tall ? 500 : 400, tall ? 100 : 72, joinInvited, tall ? 40 : 30);
+      } else {
+        text('Niveau des ordinateurs, si tu joues seul', W / 2, tall ? 856 + o : 526, tall ? 28 : 20, C.soft);
+        LEVELS.forEach((l, i) => button(l, tall ? 26 + i * 226 : 380 + i * 180, tall ? 880 + o : 544, tall ? 216 : 160, tall ? 68 : 46, () => setLevel(i), saved.level === i, tall ? 30 : 22));
+        bigButton('Avec mes amis', tall ? 26 : 330, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, toFriends, tall ? 36 : 28); bigButton('Jouer seul', tall ? 365 : 650, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, startMatch, tall ? 36 : 28);
+      }
+      if (!tall) { text(`Entrée : ${invited ? 'rejoindre' : 'jouer seul'}   ·   1 à 4 : répondre   ·   P : pause   ·   M : son`, W / 2, 696, 19, C.soft); if (saved.best) text(`Record ${fmt(saved.best)}`, 1250, 696, 19, C.gold, 'right'); }
+      if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
+    },
+  },
+  friends: { // open a room, or join one by its code
+    update(dt) { state.t += dt; if (room) return; if (pressed('Escape')) scene = 'title'; else if (pressed('Enter')) { if (codeBox.value) enterRoom(codeBox.value); else openRoom(); } },
+    draw() {
+      const y = tall ? H * 0.14 : 60, x = W / 2, k = tall ? 1 : 0.86;
+      backdrop(); beam(x, H - 20, 380, 0.16);
+      text('Jouer avec mes amis', x, y, 58 * k, C.gold); text('Chacun sur son téléphone, de 2 à 8 joueurs', x, y + 66 * k, 30 * k, C.cream);
+      if (room) { text(room.role === 'host' ? 'Ouverture du salon...' : `Connexion au salon ${room.code}...`, x, y + 250 * k, 36, C.cream); button('Annuler', x - 150, y + 330 * k, 300, 80, () => lost(''), false, 32); return; }
+      bigButton('Créer un salon', x - 250, y + 124 * k, 500, 100 * k, openRoom, 40);
+      text('ou entre le code reçu', x, y + 284 * k, 30 * k, C.soft);
+      place(codeBox, x - 150, y + 316 * k, 300, 88 * k, 48);
+      button('Rejoindre', x - 250, y + 426 * k, 500, 88 * k, () => enterRoom(codeBox.value), false, 36);
+      if (state.note) para(state.note, x, y + 566 * k, 30 * k, C.bad, Math.min(W - 60, 900));
+      button('Retour', tall ? x - 150 : 24, tall ? H - 120 : 24, tall ? 300 : 160, tall ? 80 : 56, () => { scene = 'title'; }, false, tall ? 32 : 24);
+    },
+  },
+  lobby: {
+    update(dt) { state.t += dt; if (room.role === 'host' && pressed('Enter') && room.members.length > 1) startOnline(); },
+    draw() {
+      const host = room.role === 'host', list = host ? roster() : room.players, you = host ? 0 : room.you, y = tall ? 90 + (H - 1080) * 0.25 : 40, x = W / 2;
+      backdrop(); beam(x, H - 20, 420, 0.14);
+      text('Code du salon', x, y, tall ? 32 : 26, C.soft);
+      [...room.code].forEach((c, i) => { const bx = x - 204 + i * 104; box(bx, y + 26, 96, 104, 14, C.cream, C.gold, 5); text(c, bx + 48, y + 81, 68, C.ink); });
+      state.share = { x: x - 220, y: y + 148, w: 440, h: 72 }; button(state.note || (navigator.share && roomLink() ? 'Envoyer le lien à mes amis' : 'Copier le lien'), x - 220, y + 148, 440, 72, () => {}, false, 30);
+      text(list.length > 1 ? `${list.length} joueurs dans le salon` : 'Les prénoms de tes amis vont s\'afficher ici', x, y + 256, tall ? 30 : 24, C.cream);
+      list.forEach((p, i) => {
+        const cols = tall ? 2 : 4, w = tall ? 330 : 290, h = tall ? 104 : 104, bx = x - cols * (w + 10) / 2 + i % cols * (w + 10) + 5, by = y + 284 + Math.floor(i / cols) * (h + 10);
+        box(bx, by, w, h, 14, '#27307a', i === you ? C.gold : C.edge, i === you ? 5 : 3);
+        ctx.save(); ctx.beginPath(); ctx.rect(bx + 4, by + 4, 96, h - 8); ctx.clip(); hero(p.hero, bx + 54, by + h + 18, 0.5, 'idle', 0); ctx.restore();
+        label(p.name, bx + 106, by + (i === 0 || i === you ? 38 : h / 2), 32, C.cream, 'left', w - 120);
+        if (i === 0 || i === you) text(i === you ? (i === 0 ? 'Toi, hôte' : 'Toi') : 'Hôte', bx + 106, by + 76, tall ? 28 : 22, C.gold, 'left');
+      });
+      const by = tall ? H - 220 : 590;
+      if (host) { if (list.length > 1) bigButton('Lancer la partie', x - 230, by, 460, tall ? 100 : 80, startOnline, 38); else text('Il faut au moins deux joueurs pour lancer.', x, by + 40, tall ? 30 : 26, C.soft); }
+      else para(room.running ? 'Une partie est en cours. Tu joueras la prochaine.' : `${list[0] ? list[0].name : 'L\'hôte'} va lancer la partie. Garde ton téléphone allumé.`, x, by + 40, tall ? 32 : 26, C.cream, W - 80);
+      button('Quitter', tall ? x - 130 : 24, tall ? H - 96 : 24, tall ? 260 : 160, tall ? 76 : 56, leave, false, tall ? 30 : 24); if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
+      trouble();
+    },
+  },
+  play: {
+    update(dt) {
+      if (pressed('KeyP') || pressed('Escape')) { if (room) state.leaving = !state.leaving; else { scene = 'pause'; return; } }
+      state.t += dt;
+      for (let k = 0; k < 4; k++) if (pressed('Digit' + (k + 1)) || pressed('Numpad' + (k + 1))) answer(k);
+      if (!state.leaving && (pressed('Enter') || pressed('Space'))) next();
+      if (match) { match.update(dt); look(match.view(0)); if (scene !== 'play') return; }
+      else { view.t += dt; if (view.phase === 'answer') view.left = Math.max(0, view.left - dt); } // between two views the clock runs on here
+      if (view.phase === 'answer') {
+        if (!room) for (const b of state.plans) if (!b.done && view.t >= b.at) { b.done = true; if (match.send({ type: 'answer', player: b.i, choice: b.choice })) SOUND.other(); }
+        const s = Math.ceil(view.left); if (s <= 5 && s !== state.beat) { state.beat = s; SOUND.tick(); }
+      }
+      if (view.phase === 'dark') { const b = Math.floor(view.t * 14); if (b !== state.beat) { state.beat = b; SOUND.roll(clamp(view.t / view.length)); } }
+      view.players.forEach((p, i) => { const gap = p.score - state.shown[i]; state.shown[i] = Math.abs(gap) < 12 ? p.score : state.shown[i] + gap * Math.min(1, dt * 5); });
+    },
+    draw() {
+      backdrop();
+      if (view.phase === 'board') { if (!tall && view.players.length < 5) stage(); boardPanel(); }
+      else { if (tall) tiles(856); else stage(); questionPanel(); answerPanel(); }
+      if (!tall && view.index === 0 && view.phase === 'answer') { // the first question teaches the game
+        box(280, 404, 720, 34, 12, C.gold); text(view.players[view.me].locked ? 'C\'est noté. Les autres répondent, leurs choix restent cachés.' : 'Clique ou tape 1 à 4. Plus tu réponds vite, plus tu marques.', W / 2, 422, 20, C.ink);
+      }
+      if (view.phase === 'dark') { ctx.fillStyle = `rgba(4,6,22,${0.9 * ease(view.t / 0.35)})`; ctx.fillRect(0, 0, W, H); text('Et la bonne réponse est...', W / 2, H * 0.42, tall ? 44 : 40, C.gold); }
+      if (!tall) { pauseButton(1222, 16); soundButton(1222, 72); }
+      trouble(); leavingPanel();
+    },
+  },
+  pause: {
+    update() { if (pressed('KeyP') || pressed('Escape') || pressed('Enter')) scene = 'play'; },
+    draw() { // the question is hidden: a pause gives no extra time to think
+      const y = H / 2; backdrop(); text('Pause', W / 2, y - 140, 64, C.gold); text('La question est cachée jusqu\'à la reprise.', W / 2, y - 70, tall ? 30 : 24, C.cream);
+      button('Reprendre', W / 2 - 180, y - 20, 360, 76, () => { scene = 'play'; }, true, 30); button('Quitter la partie', W / 2 - 180, y + 72, 360, 76, leave, false, 30); if (tall) soundButton(632, 16, 72); else soundButton(1222, 72);
+    },
+  },
+  results: {
+    update(dt) { state.t += dt; state.end += dt; if (state.end > 1 && (pressed('Enter') || pressed('KeyR'))) again(); },
+    draw() {
+      const n = view.players.length, base = tall ? 660 + (H - 1080) * 0.5 : 690, side = !tall && n > 4;
+      const steps = tall ? [[360, 170], [130, 120], [590, 80]] : side ? [[560, 210], [320, 150], [800, 110]] : [[640, 210], [380, 150], [900, 110], [1130, 60]];
+      backdrop();
+      view.order.forEach((i, r) => {
+        const p = view.players[i], name = i === view.me && tall ? 'Toi' : p.name;
+        if (r >= steps.length) { // beyond the podium, a plain list
+          const j = r - steps.length, lx = side ? 950 : 60, lw = side ? 310 : 600, ly = side ? 250 + j * 66 : base + 24 + j * 58;
+          box(lx, ly, lw, side ? 58 : 50, 10, '#27307a', i === view.me ? C.gold : null, 3); const my = ly + (side ? 30 : 26);
+          text(`${r + 1}`, lx + 26, my, 28, C.cream); label(name, lx + 54, my, tall ? 28 : 22, C.cream, 'left', side ? 140 : 300); text(`${fmt(p.score)}`, lx + lw - 16, my, tall ? 28 : 22, C.gold, 'right'); return;
+        }
+        const [x, h] = steps[r], y = base - h, hw = tall ? 106 : 112; beam(x, y, r ? 100 : 150, r ? 0.12 : 0.42);
+        hero(p.hero, x, y, r ? 0.9 : 1.15, r === 0 ? 'happy' : r === n - 1 ? 'sad' : 'idle', state.t);
+        shape(`M${x - hw} ${y} H${x + hw} V${tall ? base : 720} H${x - hw} Z`, DESKS[i], C.ink, 4); text(`${r + 1}`, x - hw + 26, y + 30, 34, '#fff');
+        label(name, x + 14, y + 26, tall ? 28 : 22, '#fff', 'center', hw * 2 - 70); label(`${fmt(p.score)} pts`, x + 14, y + 56, tall ? 28 : 20, '#fff', 'center', hw * 2 - 50); if (h > 100 && !tall) tagOn(p, x + 10, y + 86);
+      });
+      if (state.won) confetti();
+      const right = view.players[view.me].right, bilan = `${right} bonne${right > 1 ? 's' : ''} réponse${right > 1 ? 's' : ''} sur ${view.total}   ·   ${fmt(state.score)} points${state.record && !tall ? '   ·   ton record' : ''}`;
+      label(state.gained, W / 2, tall ? 130 : 48, tall ? 54 : 44, C.gold, 'center', tall ? 660 : 700); label(bilan, W / 2, tall ? 184 : 98, tall ? 30 : 23, C.cream, 'center', tall ? 680 : 700);
+      const guest = room && room.role === 'guest';
+      if (guest) label('L\'hôte peut lancer la revanche', tall ? W / 2 : 24, tall ? H - 130 : 52, tall ? 30 : 21, C.soft, tall ? 'center' : 'left', tall ? 680 : 270);
+      if (state.end > 0.9) {
+        const L = tall ? [30, H - 106, 320, 86] : [24, 24, 246, 56], R = tall ? [370, H - 106, 320, 86] : [24, guest ? 80 : 92, 246, 50], f = tall ? 34 : 22;
+        if (!guest) button(tall ? 'Revanche' : 'Revanche (Entrée)', ...L, again, true, f);
+        if (guest) button('Quitter', ...(tall ? [200, H - 106, 320, 86] : R), leave, false, f); else button(room ? 'Salon' : 'Changer', ...R, room ? toLobby : leave, false, f);
+      }
+      if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
+      trouble();
+    },
+  },
+};
+
+// ---- Loop -----------------------------------------------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  const at = scene;
+  for (const c of clicks) { const b = ui.slice().reverse().find(b => inside(b, c)); if (b) { b.act(); break; } }
+  clicks = [];
+  if (scene === at) scenes[scene].update(STEP);
+  if (room) (room.role === 'host' ? hostBeat : guestBeat)(STEP);
+  hit.clear();
+}
+let last, acc = 0;
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, room ? 1.2 : 0.25); last = now;
+  while (acc >= STEP) { step(); acc -= STEP; }
+  drawFrame();
+}
+function drawFrame() {
+  ui = []; scenes[scene].draw();
+  back.hidden = scene !== 'title'; nameBox.hidden = scene !== 'title'; codeBox.hidden = scene !== 'friends' || !!room;
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+function timer() { if ((room || document.visibilityState === 'visible') && clock.now() - last > 0.1) tick(); }
+
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true) { for (let i = 0; i < n; i++) step(); if (draw) drawFrame(); },
+};
+
+reset();
+scene = 'title';
+if (params.get('scene') === 'figures') scene = 'figures';
+if (params.get('scene') === 'play') start();
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>
