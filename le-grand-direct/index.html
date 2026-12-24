@@ -292,7 +292,9 @@ let scene, state, match = null, view = null;
 let room = null; // online: { role, code, members, link, you, ... }
 let invited = NET.cleanCode(params.get('salon')); if (!NET.isCode(invited)) invited = '';
 function reset() {
-  seed = (Number(params.get('seed')) || CONFIG.seed) + saved.games * 7919;
+  // each phone keeps its own starting point, or every friend's first game would ask the same questions ; ?seed= still replays one
+  if (!saved.salt) { saved.salt = crypto.getRandomValues(new Uint32Array(1))[0] || 1; keep(); }
+  seed = (Number(params.get('seed')) || CONFIG.seed + saved.salt) + saved.games * 7919;
   state = { t: 0, score: 0, rank: 0, phase: '', question: 0, won: false, gained: '', plans: [], shown: [], beat: -1, mine: null, leaving: false };
 }
 const keepName = () => { saved.name = nameBox.value.trim().slice(0, 12); keep(); };
