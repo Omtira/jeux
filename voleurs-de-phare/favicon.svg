@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROTOTYPE - NOT FOR PRODUCTION: a lighthouse and its beam -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#0d2038"/>
+  <path d="M32 20 L62 8 V34 Z M32 20 L2 8 V34 Z" fill="#ffc35a" opacity="0.5"/>
+  <path d="M24 56 L27 26 H37 L40 56 Z" fill="#f6ecd2"/>
+  <path d="M25.6 42 H38.6 L39.5 50 H24.7 Z" fill="#c8472f"/>
+  <path d="M26 16 H38 V26 H26 Z" fill="#ffc35a"/>
+  <path d="M23 16 L32 8 L41 16 Z" fill="#7e2a22"/>
+</svg>

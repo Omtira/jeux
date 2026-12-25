@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Avancer ensemble d'ombre en ombre sous le faisceau du phare donne-t-il envie de préparer un plan à plusieurs ? -->
+<!-- Date: 2026-12-25 -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Voleurs de Phare</title>
+<meta name="description" content="Volez la lentille d'un phare sous le nez des douaniers, puis rentrez au bateau dans le noir. Une infiltration en équipe, de 2 à 4 amis, chacun sur son téléphone avec son personnage et son talent. Ou seul, pour s'entraîner.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Catalogue de jeux">
+<meta property="og:title" content="Voleurs de Phare">
+<meta property="og:description" content="Volez la lentille d'un phare sous le nez des douaniers, puis rentrez au bateau dans le noir. Une infiltration en équipe, de 2 à 4 amis, chacun sur son téléphone avec son personnage et son talent. Ou seul, pour s'entraîner.">
+<meta property="og:url" content="https://omtira.github.io/jeux/voleurs-de-phare/">
+<meta property="og:image" content="https://omtira.github.io/jeux/voleurs-de-phare/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Une partie de Voleurs de Phare">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://omtira.github.io/jeux/voleurs-de-phare/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; height: 100%; background: #071326; overflow: hidden; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; margin: 0 auto; }
+  input { position: fixed; z-index: 2; box-sizing: border-box; padding: 0 14px; text-align: center; color: #0d2038; background: #f6ecd2; border: 0; border-radius: 6px; font: 700 18px 'Segoe UI', Roboto, sans-serif; -webkit-user-select: text; user-select: text; }
+  input:focus-visible { outline: 3px solid #ffc35a; outline-offset: 3px; }
+  #code { text-transform: uppercase; letter-spacing: 0.14em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Voleurs de Phare, un jeu d'infiltration en équipe"></canvas>
+<input id="name" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Ton prénom" placeholder="Ton prénom" hidden>
+<input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code du salon" placeholder="CODE" hidden>
+<script src="config.js"></script>
+<script src="plan.js"></script>
+<script src="sim.js"></script>
+<script src="art.js"></script>
+<script src="words.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="net.js"></script>
+<script src="room.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
