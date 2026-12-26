@@ -1,0 +1,41 @@
+- path: vendor/three.js
+  origin: licensed
+  source: {product: three.js, version: "0.186.1", url: https://threejs.org}
+  licence: {id: MIT}
+  tool: "esbuild 0.28.2, one plain script for play from a file"
+  date: 2026-12-26
+  ships: true
+- path: assets/pack.js      # un seul fichier : tout ce qui suit, réduit (textures 512 à 1024 px, triangles allégés)
+  origin: licensed
+  source: {vendor: "Poly Haven, Microsoft", product: "voir contents", url: "https://polyhaven.com, https://github.com/microsoft/Microsoft-Rocketbox"}
+  licence: {id: "CC0-1.0 AND MIT"}
+  date: 2026-12-26
+  ships: true
+  contents:
+    - {name: cobblestone_floor_08, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/cobblestone_floor_08"}
+    - {name: medieval_blocks_03, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/medieval_blocks_03"}
+    - {name: painted_plaster_wall, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/painted_plaster_wall"}
+    - {name: weathered_planks, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/weathered_planks"}
+    - {name: leafy_grass, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/leafy_grass"}
+    - {name: wooden_crate_02, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/wooden_crate_02"}
+    - {name: wine_barrel_01, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/wine_barrel_01"}
+    - {name: wooden_lantern_01, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/wooden_lantern_01"}
+    - {name: street_lamp_01, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/street_lamp_01"}
+    - {name: shrub_03, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/shrub_03"}
+    - {name: rock_moss_set_01, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/rock_moss_set_01"}
+    - {name: large_iron_gate, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/large_iron_gate"}
+    - {name: qwantani_moonrise_puresky, vendor: "Poly Haven", licence: CC0-1.0, url: "https://polyhaven.com/a/qwantani_moonrise_puresky"}
+    - {name: "Male_Adult_08 (chemise assombrie)", vendor: "Microsoft Rocketbox", licence: MIT}
+    - {name: "Security_Male_01", vendor: "Microsoft Rocketbox", licence: MIT}
+    - {name: "m_walk_neutral", vendor: "Microsoft Rocketbox", licence: MIT}
+    - {name: "m_walk_slow_01", vendor: "Microsoft Rocketbox", licence: MIT}
+    - {name: "m_run_neutral_01", vendor: "Microsoft Rocketbox", licence: MIT}
+    - {name: "m_crouch_idle", vendor: "Microsoft Rocketbox", licence: MIT}
+    - {name: "m_idle_breathe_01", vendor: "Microsoft Rocketbox", licence: MIT}
+    - {name: "m_idle_look_around_01", vendor: "Microsoft Rocketbox", licence: MIT}
+- path: assets/rocketbox-LICENSE.txt
+  origin: licensed
+  source: {vendor: "Microsoft", product: "Microsoft Rocketbox", url: "https://github.com/microsoft/Microsoft-Rocketbox"}
+  licence: {id: MIT}
+  date: 2026-12-26
+  ships: true
