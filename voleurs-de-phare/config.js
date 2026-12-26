@@ -10,6 +10,7 @@
   walk:         { value: 2.7,  min: 1,   max: 6,   step: 0.1 },  // marche, cases/s
   run:          { value: 4.3,  min: 2,   max: 8,   step: 0.1 },  // course, cases/s
   carry:        { value: 0.8,  min: 0.4, max: 1,   step: 0.05 }, // vitesse avec la lentille
+  steer_hold:   { value: 0.6,  min: 0.3, max: 2,   step: 0.1 },  // flèches : sans nouvelle du téléphone, il s'arrête après, s
   run_noise:    { value: 3.6,  min: 0,   max: 10,  step: 0.2 },  // un garde entend courir à cette distance
 
   guard_walk:   { value: 1.6,  min: 0.5, max: 4,   step: 0.1 },

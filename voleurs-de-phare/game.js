@@ -35,7 +35,8 @@ function place(el, x, y, w, h) { // pose un vrai champ de saisie sur le dessin
   const key = [x, y, w, h].join(); if (placed.get(el) === key) return; placed.set(el, key); const b = canvas.getBoundingClientRect();
   Object.assign(el.style, { left: b.left + x * scale + 'px', top: b.top + y * scale + 'px', width: w * scale + 'px', height: h * scale + 'px' });
 }
-addEventListener('resize', fit); for (const el of [nameBox, codeBox]) el.addEventListener('blur', () => setTimeout(fit, 60));
+addEventListener('resize', fit); if (window.visualViewport) visualViewport.addEventListener('resize', fit); // la barre d'adresse du téléphone va et vient
+ for (const el of [nameBox, codeBox]) el.addEventListener('blur', () => setTimeout(fit, 60));
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), lerp = (a, b, k) => a + (b - a) * k;
 function text(s, x, y, size, c = C.cream, align = 'center', weight = 600, font = FONT) { ctx.fillStyle = c; ctx.font = `${weight} ${size}px ${font}`; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y); }
 function fitText(s, x, y, size, max, c, align, weight, font) { ctx.font = `${weight || 600} ${size}px ${font || FONT}`; const w = ctx.measureText(s).width; text(s, x, y, w > max ? size * max / w : size, c, align, weight, font); }
@@ -52,24 +53,33 @@ function slip(x, y, w, h, fill, edge, lw = 3, cutc = 12) { // un morceau de papi
 
 // ---- Input : doigt, souris, clavier --------------------------------------------------------
 const down = new Set(), hit = new Set(), pressed = code => hit.has(code);
-let buttons = [], touch = null;
+let buttons = [], touch = null, padBox = null, touched = matchMedia('(pointer: coarse)').matches;
+const pad = { id: null, x: 0, y: 0 }; // la croix de flèches : un doigt à part, pour marcher et agir en même temps
+function padMove(x, y) { const dx = x - padBox.x - padBox.s / 2, dy = y - padBox.y - padBox.s / 2; if (Math.hypot(dx, dy) < padBox.s * 0.09) { pad.x = pad.y = 0; return; } const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); pad.x = Math.round(Math.cos(a * Math.PI / 4)); pad.y = Math.round(Math.sin(a * Math.PI / 4)); }
+function padOff() { pad.id = null; pad.x = pad.y = 0; }
 const typing = () => document.activeElement === nameBox || document.activeElement === codeBox;
 addEventListener('keydown', e => { startAudio(); if (typing()) { if (e.key === 'Enter') { const code = document.activeElement === codeBox; document.activeElement.blur(); if (code) joinTyped(); } return; } if (!e.repeat) { down.add(e.code); hit.add(e.code); } if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault(); });
-addEventListener('keyup', e => down.delete(e.code)); addEventListener('blur', () => down.clear());
+addEventListener('keyup', e => down.delete(e.code)); addEventListener('blur', () => { down.clear(); padOff(); touch = null; });
 const at = e => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) / scale, (e.clientY - b.top) / scale]; };
-canvas.addEventListener('pointerdown', e => { startAudio(); if (typing()) document.activeElement.blur(); if (touch) return; const [x, y] = at(e); touch = { id: e.pointerId, x, y, x0: x, y0: y, drag: false, b: buttonAt(x, y) }; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} });
+canvas.addEventListener('pointerdown', e => { startAudio(); if (typing()) document.activeElement.blur(); if (e.pointerType === 'touch') touched = true; const [x, y] = at(e);
+  if (scene === 'play' && padBox && x > padBox.x - 14 && x < padBox.x + padBox.s + 14 && y > padBox.y - 14) { if (pad.id === null) { pad.id = e.pointerId; padMove(x, y); try { canvas.setPointerCapture(e.pointerId); } catch (_) {} } return; }
+  if (touch) return; touch = { id: e.pointerId, x, y, x0: x, y0: y, drag: false, b: buttonAt(x, y) }; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} });
 canvas.addEventListener('pointermove', e => {
+  if (pad.id === e.pointerId) { if (padBox) padMove(...at(e)); return; }
   if (!touch || touch.id !== e.pointerId) return; const [x, y] = at(e);
   if (!touch.drag && Math.hypot(x - touch.x0, y - touch.y0) > 26) touch.drag = true;
   if (touch.drag && !touch.b && scene === 'play') { const a = toWorld(touch.x, touch.y), b = toWorld(x, y); cam.free = true; cam.x = clamp(cam.x - b[0] + a[0], 2, SIM.W - 2); cam.y = clamp(cam.y - b[1] + a[1], 2, SIM.H - 2); WORLD.aim(cam, W, H, tune); }
   touch.x = x; touch.y = y;
 });
 canvas.addEventListener('pointerup', e => {
+  startAudio(); if (pad.id === e.pointerId) { padOff(); return; } // l'iPhone n'autorise le son qu'au lever du doigt
   if (!touch || touch.id !== e.pointerId) return; const t = touch; touch = null; const [x, y] = at(e);
   if (t.b) { const b = buttonAt(x, y); if (b && b.id === t.b.id && b.fn) { sound('clic'); b.fn(); } return; } // lancé ici : le partage exige un vrai toucher
   if (!t.drag && scene === 'play') tapWorld(x, y);
 });
-canvas.addEventListener('pointercancel', () => { touch = null; }); canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointercancel', e => { if (pad.id === e.pointerId) padOff(); else touch = null; });
+canvas.addEventListener('touchstart', e => { if (scene === 'play') e.preventDefault(); }, { passive: false }); for (const k of ['gesturestart', 'dblclick']) document.addEventListener(k, e => e.preventDefault()); // ni loupe ni zoom sur iPhone
+ canvas.addEventListener('contextmenu', e => e.preventDefault());
 const buttonAt = (x, y) => { for (let i = buttons.length - 1; i >= 0; i--) { const b = buttons[i]; if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b; } return null; };
 function zone(id, x, y, w, h, fn) { buttons.push({ id, x, y, w, h, fn }); return touch && touch.b && touch.b.id === id; }
 function button(id, label, x, y, w, h, fn, kind = 'main') {
@@ -82,7 +92,7 @@ function button(id, label, x, y, w, h, fn, kind = 'main') {
 let audio = null, muted = false;
 function startAudio() {
   if (!audio) { try { const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(), out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume; out.connect(ac.destination); audio = { ac, out }; } catch (e) { return; } }
-  if (audio.ac.state === 'suspended') audio.ac.resume();
+  if (audio.ac.state !== 'running') audio.ac.resume().catch(() => {}); // suspendu, ou interrompu par un appel
 }
 function setMuted(m) { muted = m; saved.muted = m; keep(); if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
 addEventListener('tune', () => { if (audio && !muted) audio.out.gain.value = tune.volume; });
@@ -164,12 +174,15 @@ function toggleRun() { const p = mine(); if (!p) return; runOn = !runOn; order({
 function say(s) { note = s; noteT = 2.4; }
 let keyT = 0;
 function keys(dt) {
-  const p = mine(); if (!p) return; let dx = (down.has('ArrowRight') ? 1 : 0) - (down.has('ArrowLeft') ? 1 : 0), dy = (down.has('ArrowDown') ? 1 : 0) - (down.has('ArrowUp') ? 1 : 0);
-  keyT -= dt; if (dx || dy) { if (keyT <= 0) { keyT = 0.12; const l = Math.hypot(dx, dy); order({ k: 'go', x: p.x + dx / l * 1.2, y: p.y + dy / l * 1.2 }); cam.free = false; mark = null; tips.moved = true; keys.on = true; } } else if (keys.on) { keys.on = false; order({ k: 'stop' }); }
+  const p = mine(); if (!p) return; let dx = (down.has('ArrowRight') || down.has('KeyD') ? 1 : 0) - (down.has('ArrowLeft') || down.has('KeyA') ? 1 : 0), dy = (down.has('ArrowDown') || down.has('KeyS') ? 1 : 0) - (down.has('ArrowUp') || down.has('KeyW') ? 1 : 0);
+  if (pad.id !== null) { dx = pad.x; dy = pad.y; } const way = dx + ',' + dy;
+  keyT -= dt; if (dx || dy) { if (keyT <= 0 || way !== keys.on) { keyT = 0.2; order({ k: 'dir', x: dx, y: dy }); cam.free = false; mark = null; tips.moved = true; keys.on = way; } } else halt();
   if (pressed('KeyC')) toggleRun();
   if (pressed('Space')) { if (cast[me].role === 'zephyr' && !(view.lens.by === me) && p.cool <= 0) order({ k: 'skill', x: p.x + Math.cos(p.a) * 6, y: p.y + Math.sin(p.a) * 6 }); else useSkill(); }
-  if (pressed('KeyE')) { let b = null, bd = 3; for (const th of SIM.THINGS) if (useful(view, th)) { const d = SIM.dist(p.x, p.y, th.x, th.y); if (d < bd) { bd = d; b = th; } } if (b) order({ k: 'act', n: b.n }); }
+  if (pressed('KeyE')) { const b = nearThing(p); if (b) order({ k: 'act', n: b.n }); }
 }
+function halt() { if (keys.on) { keys.on = ''; order({ k: 'dir', x: 0, y: 0 }); } } // flèches relâchées
+function nearThing(p) { let b = null, bd = 3; if (p.caged < 0) for (const th of SIM.THINGS) if (useful(view, th)) { const d = SIM.dist(p.x, p.y, th.x, th.y); if (d < bd) { bd = d; b = th; } } return b; }
 
 // ---- Une fois par pas : ce qui s'anime ---------------------------------------------------------
 function watch(dt) {
@@ -179,7 +192,7 @@ function watch(dt) {
   fx = fx.filter(f => (f.t += dt) < (f.k === 'signal' ? 4 : 1.3)); if (mark && (mark.t += dt) > 0.7) mark = null; if (noteT > 0 && (noteT -= dt) <= 0) note = '';
   v.players.forEach((p, i) => { stride[i] = (stride[i] || 0) + (p.moving ? dt * (p.run ? 15 : 10) : 0); }); v.guards.forEach(g => { const q = prev && prev.get(g.n), m = q ? Math.hypot(g.x - q.x, g.y - q.y) : 0; const w = stride['g' + g.n] || { a: 0, on: 0 }; w.a += m * 5; w.on = m > 0.002 ? 0.15 : Math.max(0, w.on - dt); stride['g' + g.n] = w; });
   prev = new Map(v.guards.map(g => [g.n, { x: g.x, y: g.y }]));
-  const p = mine(); if (!cam.free) { const k = Math.min(1, dt * 5); cam.x += (p.x - cam.x) * k; cam.y += (p.y - 0.8 - cam.y) * k; } cam.x = tall ? clamp(cam.x, 6 - 0.4, SIM.W - 6 + 0.4) : SIM.W / 2;
+  const p = mine(); if (!cam.free) { const k = Math.min(1, dt * 5); cam.x += (p.x - cam.x) * k; cam.y += (p.y + (padBox && tall ? 0.2 : -0.8) - cam.y) * k; } cam.x = tall ? clamp(cam.x, 6 - 0.4, SIM.W - 6 + 0.4) : SIM.W / 2;
   if (runOn && !p.run && v.lens.by === me) runOn = false; if (v.wait > 0 || p.caged >= 0) aim = '';
   coach(p, v); state.score = v.zone; if (v.phase !== 'play' && (endT += dt) > 1.6) { scene = 'results'; state.gained = v.phase; }
 }
@@ -238,7 +251,7 @@ function goal(v) { // la phrase d'objectif, et l'endroit qu'une flèche montre
 }
 let msgH = 0; // hauteur du conseil affiché : les flèches restent au-dessus
 function edgeArrow(wx, wy, col, draw) { // montre ce qui est hors de l'écran
-  const [x, y] = toScreen(wx, wy), l = 56, t = tall ? 250 : 190, r = W - 56, b = H - (msgH ? (tall ? 290 : 230) + msgH : tall ? 270 : 70); if (x > 10 && x < W - 10 && y > t - 40 && y < b + 30) return;
+  const [x, y] = toScreen(wx, wy), l = 56, t = tall ? 250 : 190, r = W - 56, b = H - (msgH ? (padBox && tall ? 420 : tall ? 290 : 230) + msgH : padBox && tall ? 410 : tall ? 270 : 70); if (x > 10 && x < W - 10 && y > t - 40 && y < b + 30) return;
   const cx = W / 2, cy = (t + b) / 2, dx = x - cx, dy = y - cy, k = Math.min(Math.abs((dx > 0 ? r - cx : cx - l) / (dx || 0.01)), Math.abs((dy > 0 ? b - cy : cy - t) / (dy || 0.01))), px = cx + dx * k, py = cy + dy * k, a = Math.atan2(dy, dx);
   ctx.save(); ctx.translate(px, py); ctx.rotate(a); ART.cut(ctx, 'M58,0 L30,-20 L30,20Z', col, C.ink, 4); ctx.restore(); slip(px - 30, py - 30, 60, 60, C.ink, col, 3, 8); draw(px, py);
 }
@@ -253,12 +266,18 @@ function hud() {
   });
   if (gx !== undefined && p.caged < 0) edgeArrow(gx, gy, C.amber, (a, b) => ART.prop(ctx, v.lens.st ? 'lentille' : 'serrure', a, b, 0.95));
   v.players.forEach((q, i) => { if (i !== me && !q.away) edgeArrow(q.x, q.y, HERO[cast[i].role], (a, b) => { ctx.save(); ctx.beginPath(); ctx.rect(a - 28, b - 28, 56, 56); ctx.clip(); WORLD.figure(ctx, cast[i].role, a, b + 28, 0.66, {}); ctx.restore(); }); });
-  const by = H - big - (tall ? 30 : 16), sy = H - small - (tall ? 30 : 16);
-  round('run', 18, sy, small, small, 'bottes', runOn ? T.run : T.walk, runOn, carrying ? null : toggleRun); round('signal', 18 + small + 14, sy, small, small, 'signal', T.signal, aim === 'signal', () => { aim = aim === 'signal' ? '' : 'signal'; });
-  const can = p.caged < 0 && (carrying || p.cool <= 0); round('skill', W - big * 1.25 - 18, by, big * 1.25, big, carrying ? 'passe' : role, carrying ? T.pass : w.button, aim === 'skill' || (role === 'bosco' && can && !carrying && !!backOf(p)), can ? useSkill : null, !carrying && p.cool > 0 ? p.mask > 0 ? p.mask : p.cool : 0, p.mask > 0);
-  const msg = v.wait > 0 ? '' : aim === 'signal' ? T.aimSignal : aim === 'skill' ? w.aim : note || (tip ? T.tips[tip.k] : ''); msgH = 0; if (msg) { const mw = tall ? W - 60 : 760, n = lines(msg, 29, mw - 50).length, mh = 34 + n * 38, my = by - mh - 22; msgH = mh; slip((W - mw) / 2, my, mw, mh, 'rgba(246,236,210,.96)', C.amber, 4); para(msg, W / 2, my + mh / 2, 29, C.ink, mw - 50, 'center', 700); }
+  const arrows = tall || touched, col = arrows && tall, bw = col ? 230 : big * 1.25, bh = col ? 156 : big, by = H - bh - (tall ? 30 : 16), sx = W - bw - 18, th = nearThing(p);
+  padBox = arrows ? { x: tall ? 44 : 30, y: H - (tall ? 336 : 286), s: tall ? 306 : 270 } : null; if (padBox) cross(padBox, p.caged >= 0 || v.wait > 0);
+  const sw = col ? 108 : small, sh = col ? 136 : small, sy = col ? by - sh - 14 : H - small - 16, rx = col ? sx : arrows ? sx - 2 * (sw + 14) : 18;
+  if (th) round('act', col ? 362 : arrows ? rx - 134 : sx - 134, by, col ? 100 : 120, bh, ICON[th.k], T.thing[th.k], p.act === th.n, () => { order({ k: 'act', n: th.n }); mark = { x: th.x, y: th.y, t: 0, act: true }; });
+  round('run', rx, sy, sw, sh, 'bottes', runOn ? T.run : T.walk, runOn, carrying ? null : toggleRun); round('signal', rx + sw + 14, sy, sw, sh, 'signal', T.signal, aim === 'signal', () => { aim = aim === 'signal' ? '' : 'signal'; });
+  const can = p.caged < 0 && (carrying || p.cool <= 0); round('skill', sx, by, bw, bh, carrying ? 'passe' : role, carrying ? T.pass : w.button, aim === 'skill' || (role === 'bosco' && can && !carrying && !!backOf(p)), can ? useSkill : null, !carrying && p.cool > 0 ? p.mask > 0 ? p.mask : p.cool : 0, p.mask > 0);
+  const msg = v.wait > 0 ? '' : aim === 'signal' ? T.aimSignal : aim === 'skill' ? w.aim : note || (tip ? T.tips[tip.k] : ''); msgH = 0; if (msg) { const mw = tall ? W - 60 : 760, n = lines(msg, 29, mw - 50).length, mh = 34 + n * 38, my = (col ? padBox.y : by) - mh - 22; const mx = arrows && !tall ? 330 + mw / 2 : W / 2; msgH = mh; slip(mx - mw / 2, my, mw, mh, 'rgba(246,236,210,.96)', C.amber, 4); para(msg, mx, my + mh / 2, 29, C.ink, mw - 50, 'center', 700); }
   const room = ROOM.now; let stop = ''; if (online && room && room.role === 'guest') { if (room.hold === 2) stop = T.hostAway; else if (room.quiet > 2.5) stop = T.weak; else if (room.hold === 1) stop = T.hostPaused; }
   if (v.wait > 0 || stop) { ctx.fillStyle = 'rgba(5,14,28,.72)'; ctx.fillRect(0, 190, W, H - 190); if (stop) para(stop, W / 2, H * 0.45, 40, C.cream, W - 100, 'center', 700); else { para(T.allCaught, W / 2, H * 0.4, 50, C.amber, W - 80, 'center', 700); para(T.chancesLeft(v.chances), W / 2, H * 0.4 + 70, 36, C.cream, W - 80); para(T.regroup, W / 2, H * 0.4 + 120, 30, C.soft, W - 80); } }
+}
+function cross(b, off) { // quatre flèches ; entre deux, on marche en diagonale
+  const k = b.s / 3; ctx.globalAlpha = off ? 0.35 : 1; for (const [dx, dy, a] of [[0, -1, -90], [1, 0, 0], [0, 1, 90], [-1, 0, 180]]) { const on = !off && ((dx && pad.x === dx) || (dy && pad.y === dy)), x = b.x + (1 + dx) * k, y = b.y + (1 + dy) * k; slip(x + 2, y + 2, k - 4, k - 4, on ? '#6b4a16' : 'rgba(17,46,74,.9)', on ? C.amber : C.moon, 4, 14); ctx.save(); ctx.translate(x + k / 2, y + k / 2); ctx.rotate(a * Math.PI / 180); ART.cut(ctx, 'M26,0 L-15,-25 L-15,25Z', on ? C.amber : C.cream, C.ink, 4); ctx.restore(); } ctx.globalAlpha = 1;
 }
 function round(id, x, y, w, h, icon, label, on, fn, cool = 0, active = false) {
   const p = zone(id, x, y, w, h, fn); slip(x, y + (p ? 3 : 0), w, h, on ? '#6b4a16' : 'rgba(17,46,74,.95)', !fn && !cool ? '#33536b' : on || active ? C.amber : C.moon, 4, 16); ctx.globalAlpha = fn ? 1 : 0.35; ART.prop(ctx, icon, x + w / 2 + (icon === 'bottes' ? 5 : 0), y + h * 0.39, h / 92); ctx.globalAlpha = 1; fitText(label, x + w / 2, y + h - 25, tall ? 27 : 24, w - 14, fn ? C.cream : C.soft, 'center', 700); if (cool) text(String(cool), x + w / 2, y + h * 0.39, h * 0.38, active ? C.amber : C.cream, 'center', 800);
@@ -352,7 +371,7 @@ function sound2(x, y, w) { const p = zone('mute', x, y, w, 74, () => setMuted(!m
 const wanted = new Set(); function show(el, x, y, w, h) { wanted.add(el); el.hidden = false; place(el, x, y, w, h); }
 
 // ---- Loop: fixed step, frame time clamped ---------------------------------------------
-function step() { if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); } ROOM.beat(STEP); scenes[scene].update(STEP); hit.clear(); }
+function step() { if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); } ROOM.beat(STEP); if (scene !== 'play') { padOff(); padBox = null; if (view) halt(); } scenes[scene].update(STEP); hit.clear(); }
 let last, acc = 0;
 function tick() { const now = clock.now(); acc += Math.min(now - last, 0.25); last = now; while (acc >= STEP) { step(); acc -= STEP; } drawFrame(); }
 function drawFrame() { buttons = []; wanted.clear(); scenes[scene].draw(); for (const el of [nameBox, codeBox]) if (!wanted.has(el) && !el.hidden) { el.blur(); el.hidden = true; } }

@@ -85,7 +85,7 @@ Des grands jeux de duel sans hasard caché, pour adultes, dans un cabinet de jeu
 | | Jeu | Le principe | Commandes |
 |---|---|---|---|
 | <img src="img/le-grand-direct.png" width="160" alt=""> | [Le Grand Direct](https://omtira.github.io/jeux/le-grand-direct/) | Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone et dans sa langue, en français, en anglais ou en arabe. Ou seul contre trois ordinateurs. | Doigt, souris ou clavier · dès 10 ans |
-| <img src="img/voleurs-de-phare.png" width="160" alt=""> | [Voleurs de Phare](https://omtira.github.io/jeux/voleurs-de-phare/) | Volez la lentille d'un phare sous le nez des douaniers, puis rentrez au bateau dans le noir. Une infiltration en équipe, de 2 à 4 amis, chacun sur son téléphone avec son personnage et son talent. Ou seul, pour s'entraîner. | Doigt, souris ou clavier · dès 10 ans |
+| <img src="img/voleurs-de-phare.png" width="160" alt=""> | [Voleurs de Phare](https://omtira.github.io/jeux/voleurs-de-phare/) | Volez la lentille d'un phare sous le nez des douaniers, puis rentrez au bateau dans le noir. Une infiltration en équipe, de 2 à 4 amis, chacun sur son téléphone avec son personnage et son talent. Ou seul, pour s'entraîner. | Flèches, doigt, souris ou clavier · dès 10 ans |
 
 ## Bon à savoir
 

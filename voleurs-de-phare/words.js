@@ -25,7 +25,7 @@ window.T_ = {
   thing: { portail: 'Ouvrir', porte: 'Ouvrir', roue: 'Tourner', serrure: 'Ouvrir', lentille: 'Prendre', cage: 'Délivrer' },
   zones: ['Les quais', 'La cour', 'Le phare'], dark: 'Le phare est éteint. Fuyez !',
   tips: {
-    move: 'Touche le sol pour marcher.', cone: 'Reste hors de la lumière du garde. Derrière lui, il ne te voit pas.', bush: 'Un buisson te cache.', gate: 'Touche la serrure pour ouvrir le portail.',
+    move: 'Utilise les flèches, ou touche le sol pour marcher.', cone: 'Reste hors de la lumière du garde. Derrière lui, il ne te voit pas.', bush: 'Un buisson te cache.', gate: 'Près du portail, touche Ouvrir.',
     beam: 'Quand le faisceau passe, mets-toi à l’ombre d’un mur.', dog: 'Le chien sent tout autour de lui. Garde tes distances.', watch: 'La vigie voit loin, mais son regard tourne.', carry: 'La lentille est lourde. Tu peux la passer à un ami proche.', run: 'Courir fait du bruit.',
   },
   paused: 'Pause', resume: 'Reprendre', quit: 'Quitter', sound: 'Son', soundOff: 'Son coupé', hostPaused: "L'hôte a mis la partie en pause", hostAway: "L'hôte a quitté l'écran, la partie attend", weak: 'Connexion perdue, nouvel essai…', left: 'coupé', inCage: 'en cage',
@@ -33,11 +33,11 @@ window.T_ = {
   stars: ['Personne laissé derrière', 'Aucune chance perdue', 'Les 3 caisses'], time: 'Temps', again: 'Revanche', againGuest: 'On remet ça', againSent: "L'hôte est prévenu", backRoom: 'Changer de personnages', wants: n => n > 1 ? `${n} amis veulent leur revanche` : '1 ami veut sa revanche',
   did: { serrures: n => `${n} passage${n > 1 ? 's' : ''} ouvert${n > 1 ? 's' : ''}`, gardes: n => `${n} garde${n > 1 ? 's' : ''} assommé${n > 1 ? 's' : ''}`, leurres: n => `talent utilisé ${n} fois`, caches: n => `${n} objet${n > 1 ? 's' : ''} trouvé${n > 1 ? 's' : ''}`, sauves: n => `${n} ami${n > 1 ? 's' : ''} délivré${n > 1 ? 's' : ''}`, pris: n => `pris ${n} fois`, rien: 'est resté dans l’ombre' },
   help: [
-    ['Avancer', 'Touche le sol pour marcher, un objet pour agir. Glisse le doigt pour regarder plus loin.'],
+    ['Avancer', 'Flèches ou doigt au sol pour marcher. Près d’un objet, touche son bouton. Glisse le doigt pour regarder plus loin.'],
     ['Se cacher', 'La zone claire devant un garde est ce qu’il voit. Les murs, les caisses et les buissons cachent.'],
     ['Le phare', 'Son faisceau vous trahit. À l’ombre d’un mur, il ne vous touche pas.'],
     ['Ensemble', 'Un joueur pris va en cage. Un ami libre le délivre. Toute l’équipe en cage, et vous perdez une chance.'],
     ['Gagner', 'Volez la lentille, puis ramenez-la au bateau avec tous les joueurs libres, avant l’aube.'],
   ],
-  keys: 'Clavier : flèches, E agir, Espace talent, C courir, P pause, M son',
+  keys: 'Clavier : flèches ou ZQSD, E agir, Espace talent, C courir, P pause, M son',
 };

@@ -400,7 +400,7 @@ window.CATALOGUE = [
     dossier: 'voleurs-de-phare',
     image: 'img/voleurs-de-phare.png',
     pitch: "Volez la lentille d'un phare sous le nez des douaniers, puis rentrez au bateau dans le noir. Une infiltration en équipe, de 2 à 4 amis, chacun sur son téléphone avec son personnage et son talent. Ou seul, pour s'entraîner.",
-    controles: 'Doigt, souris ou clavier · dès 10 ans',
+    controles: 'Flèches, doigt, souris ou clavier · dès 10 ans',
     tags: ['Infiltration', 'En ligne entre amis', 'De 2 à 4 joueurs'],
     ajoute: '2026-12-26',
     rubrique: 'Jeux à plusieurs',

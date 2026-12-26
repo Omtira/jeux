@@ -130,6 +130,14 @@
       if (moved) o.a += turn(o.a, o.want) * Math.min(1, STEP * 9);
       return moved;
     }
+    function steer(p, speed) { // avance dans une direction : glisse le long des murs, et contourne un coin de près
+      const d = speed * STEP, stuck = wide(p.x, p.y), free = (x, y) => stuck ? !wall(x, y) : !wide(x, y), x0 = p.x, y0 = p.y, [dx, dy] = p.dir;
+      if (free(p.x + dx * d, p.y)) p.x += dx * d; if (free(p.x, p.y + dy * d)) p.y += dy * d;
+      if (dist(p.x, p.y, x0, y0) < d * 0.1) for (const s of [0.15, -0.15, 0.3, -0.3, 0.45, -0.45]) { // une porte juste à côté : il s'aligne tout seul
+        const nx = -dy, ny = dx, k = Math.sign(s) * d; if (Math.abs(dx * dy) < 0.01 && free(x0 + nx * s + dx * 0.1, y0 + ny * s + dy * 0.1) && free(x0 + nx * k, y0 + ny * k)) { p.x = x0 + nx * k; p.y = y0 + ny * k; break; }
+      }
+      p.a += turn(p.a, Math.atan2(dy, dx)) * Math.min(1, STEP * 14); return dist(p.x, p.y, x0, y0) > d * 0.1;
+    }
     const lampLit = (x, y) => LAMPS.some(([lx, ly], i) => !S.lamps[i] && dist(x, y, lx + 0.5, ly + 0.5) < tune.lamp_reach);
     const beamOn = () => S.lens.st === 0;
     function inBeam(x, y) {
@@ -146,6 +154,8 @@
       if (m.k === 'run') { p.run = !!m.on && S.lens.by !== seat; return; }
       if (m.k === 'ping' && at) { if (S.t - (p.pinged || -9) > 0.8) { p.pinged = S.t; say('signal', m.x, m.y, seat); } return; }
       if (p.caged >= 0) return;
+      if (m.k === 'dir' && at) { const l = Math.hypot(m.x, m.y); if (l > 0.1) { p.dir = [m.x / l, m.y / l]; p.dirT = tune.steer_hold; p.path = []; p.act = -1; } else p.dir = null; return; } // les flèches ; sans nouvelle du téléphone, il s'arrête
+      if (m.k === 'go' || m.k === 'act' || m.k === 'stop') p.dir = null;
       if (m.k === 'go' && at) { const r = route(p.x, p.y, m.x, m.y); if (r) { p.path = r; p.act = -1; } }
       if (m.k === 'stop') { p.path = []; p.act = -1; }
       if (m.k === 'act' && THINGS[m.n]) {
@@ -286,10 +296,11 @@
     function playerStep(p) {
       p.spot = Math.max(0, p.spot - STEP * 0.7); if (p.cool > 0) p.cool = Math.max(0, p.cool - STEP); if (p.mask > 0) p.mask = Math.max(0, p.mask - STEP);
       if (p.glareWait > 0) p.glareWait -= STEP; if (p.safe > 0) p.safe -= STEP;
-      if (p.away) { p.moving = false; p.path = []; return; }
-      if (p.caged >= 0) { p.moving = false; return; }
+      if (p.away) { p.moving = false; p.path = []; p.dir = null; return; }
+      if (p.caged >= 0) { p.moving = false; p.dir = null; return; }
       const has = S.lens.by === p.seat; if (has) p.run = false;
-      p.moving = follow(p, (p.run ? tune.run : tune.walk) * (has ? tune.carry : 1));
+      if (p.dir && (p.dirT -= STEP) <= 0) p.dir = null;
+      p.moving = (p.dir ? steer : follow)(p, (p.run ? tune.run : tune.walk) * (has ? tune.carry : 1));
       if (has) { S.lens.x = p.x; S.lens.y = p.y; }
       p.hidden = tile(p.x, p.y) === 'b' && !has;
       if (p.moving && p.run) { p.mask = 0; if ((p.step += STEP) > 0.45) { p.step = 0; say('pas', p.x, p.y, p.seat); noise(p.x, p.y, tune.run_noise); } }
