@@ -54,9 +54,12 @@ function slip(x, y, w, h, fill, edge, lw = 3, cutc = 12) { // un morceau de papi
 // ---- Input : doigt, souris, clavier --------------------------------------------------------
 const down = new Set(), hit = new Set(), pressed = code => hit.has(code);
 let buttons = [], touch = null, padBox = null, touched = matchMedia('(pointer: coarse)').matches;
-const pad = { id: null, x: 0, y: 0 }; // la croix de flèches : un doigt à part, pour marcher et agir en même temps
-function padMove(x, y) { const dx = x - padBox.x - padBox.s / 2, dy = y - padBox.y - padBox.s / 2; if (Math.hypot(dx, dy) < padBox.s * 0.09) { pad.x = pad.y = 0; return; } const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); pad.x = Math.round(Math.cos(a * Math.PI / 4)); pad.y = Math.round(Math.sin(a * Math.PI / 4)); }
-function padOff() { pad.id = null; pad.x = pad.y = 0; }
+const pad = { id: null, x: 0, y: 0, kx: 0, ky: 0 }; // le joystick : direction, et place du bouton rond ; un doigt à part, pour marcher et agir en même temps
+function padMove(x, y) { // toutes les directions ; presque droit compte comme droit, pour viser une porte
+  const R = padBox.s * 0.32, dx = x - padBox.x - padBox.s / 2, dy = y - padBox.y - padBox.s / 2, d = Math.hypot(dx, dy), k = d > R ? R / d : 1; pad.kx = dx * k; pad.ky = dy * k;
+  if (d < R * tune.stick_dead) { pad.x = pad.y = 0; return; } const q = Math.PI / 2, a = Math.atan2(dy, dx), near = Math.round(a / q) * q, b = Math.abs(a - near) < SIM.rad(tune.stick_snap) ? near : Math.round(a / (Math.PI / 24)) * Math.PI / 24; pad.x = Math.round(Math.cos(b) * 100) / 100 + 0; pad.y = Math.round(Math.sin(b) * 100) / 100 + 0;
+}
+function padOff() { pad.id = null; pad.x = pad.y = pad.kx = pad.ky = 0; }
 const typing = () => document.activeElement === nameBox || document.activeElement === codeBox;
 addEventListener('keydown', e => { startAudio(); if (typing()) { if (e.key === 'Enter') { const code = document.activeElement === codeBox; document.activeElement.blur(); if (code) joinTyped(); } return; } if (!e.repeat) { down.add(e.code); hit.add(e.code); } if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault(); });
 addEventListener('keyup', e => down.delete(e.code)); addEventListener('blur', () => { down.clear(); padOff(); touch = null; });
@@ -176,7 +179,7 @@ let keyT = 0;
 function keys(dt) {
   const p = mine(); if (!p) return; let dx = (down.has('ArrowRight') || down.has('KeyD') ? 1 : 0) - (down.has('ArrowLeft') || down.has('KeyA') ? 1 : 0), dy = (down.has('ArrowDown') || down.has('KeyS') ? 1 : 0) - (down.has('ArrowUp') || down.has('KeyW') ? 1 : 0);
   if (pad.id !== null) { dx = pad.x; dy = pad.y; } const way = dx + ',' + dy;
-  keyT -= dt; if (dx || dy) { if (keyT <= 0 || way !== keys.on) { keyT = 0.2; order({ k: 'dir', x: dx, y: dy }); cam.free = false; mark = null; tips.moved = true; keys.on = way; } } else halt();
+  keyT -= dt; if (dx || dy) { if (keyT <= 0 || !keys.on || (way !== keys.on && keyT < 0.15)) { keyT = 0.2; order({ k: 'dir', x: dx, y: dy }); cam.free = false; mark = null; tips.moved = true; keys.on = way; } } else halt();
   if (pressed('KeyC')) toggleRun();
   if (pressed('Space')) { if (cast[me].role === 'zephyr' && !(view.lens.by === me) && p.cool <= 0) order({ k: 'skill', x: p.x + Math.cos(p.a) * 6, y: p.y + Math.sin(p.a) * 6 }); else useSkill(); }
   if (pressed('KeyE')) { const b = nearThing(p); if (b) order({ k: 'act', n: b.n }); }
@@ -267,17 +270,20 @@ function hud() {
   if (gx !== undefined && p.caged < 0) edgeArrow(gx, gy, C.amber, (a, b) => ART.prop(ctx, v.lens.st ? 'lentille' : 'serrure', a, b, 0.95));
   v.players.forEach((q, i) => { if (i !== me && !q.away) edgeArrow(q.x, q.y, HERO[cast[i].role], (a, b) => { ctx.save(); ctx.beginPath(); ctx.rect(a - 28, b - 28, 56, 56); ctx.clip(); WORLD.figure(ctx, cast[i].role, a, b + 28, 0.66, {}); ctx.restore(); }); });
   const arrows = tall || touched, col = arrows && tall, bw = col ? 230 : big * 1.25, bh = col ? 156 : big, by = H - bh - (tall ? 30 : 16), sx = W - bw - 18, th = nearThing(p);
-  padBox = arrows ? { x: tall ? 44 : 30, y: H - (tall ? 336 : 286), s: tall ? 306 : 270 } : null; if (padBox) cross(padBox, p.caged >= 0 || v.wait > 0);
+  padBox = arrows ? { x: tall ? 44 : 30, y: H - (tall ? 336 : 286), s: tall ? 306 : 270 } : null; if (padBox) stick(padBox, p.caged >= 0 || v.wait > 0);
   const sw = col ? 108 : small, sh = col ? 136 : small, sy = col ? by - sh - 14 : H - small - 16, rx = col ? sx : arrows ? sx - 2 * (sw + 14) : 18;
   if (th) round('act', col ? 362 : arrows ? rx - 134 : sx - 134, by, col ? 100 : 120, bh, ICON[th.k], T.thing[th.k], p.act === th.n, () => { order({ k: 'act', n: th.n }); mark = { x: th.x, y: th.y, t: 0, act: true }; });
   round('run', rx, sy, sw, sh, 'bottes', runOn ? T.run : T.walk, runOn, carrying ? null : toggleRun); round('signal', rx + sw + 14, sy, sw, sh, 'signal', T.signal, aim === 'signal', () => { aim = aim === 'signal' ? '' : 'signal'; });
   const can = p.caged < 0 && (carrying || p.cool <= 0); round('skill', sx, by, bw, bh, carrying ? 'passe' : role, carrying ? T.pass : w.button, aim === 'skill' || (role === 'bosco' && can && !carrying && !!backOf(p)), can ? useSkill : null, !carrying && p.cool > 0 ? p.mask > 0 ? p.mask : p.cool : 0, p.mask > 0);
-  const msg = v.wait > 0 ? '' : aim === 'signal' ? T.aimSignal : aim === 'skill' ? w.aim : note || (tip ? T.tips[tip.k] : ''); msgH = 0; if (msg) { const mw = tall ? W - 60 : 760, n = lines(msg, 29, mw - 50).length, mh = 34 + n * 38, my = (col ? padBox.y : by) - mh - 22; const mx = arrows && !tall ? 330 + mw / 2 : W / 2; msgH = mh; slip(mx - mw / 2, my, mw, mh, 'rgba(246,236,210,.96)', C.amber, 4); para(msg, mx, my + mh / 2, 29, C.ink, mw - 50, 'center', 700); }
+  const msg = v.wait > 0 ? '' : aim === 'signal' ? T.aimSignal : aim === 'skill' ? w.aim : note || (tip ? T.tips[tip.k === 'move' && padBox ? 'stick' : tip.k] : ''); msgH = 0; if (msg) { const mw = tall ? W - 60 : 760, n = lines(msg, 29, mw - 50).length, mh = 34 + n * 38, my = (col ? padBox.y : by) - mh - 22; const mx = arrows && !tall ? 330 + mw / 2 : W / 2; msgH = mh; slip(mx - mw / 2, my, mw, mh, 'rgba(246,236,210,.96)', C.amber, 4); para(msg, mx, my + mh / 2, 29, C.ink, mw - 50, 'center', 700); }
   const room = ROOM.now; let stop = ''; if (online && room && room.role === 'guest') { if (room.hold === 2) stop = T.hostAway; else if (room.quiet > 2.5) stop = T.weak; else if (room.hold === 1) stop = T.hostPaused; }
   if (v.wait > 0 || stop) { ctx.fillStyle = 'rgba(5,14,28,.72)'; ctx.fillRect(0, 190, W, H - 190); if (stop) para(stop, W / 2, H * 0.45, 40, C.cream, W - 100, 'center', 700); else { para(T.allCaught, W / 2, H * 0.4, 50, C.amber, W - 80, 'center', 700); para(T.chancesLeft(v.chances), W / 2, H * 0.4 + 70, 36, C.cream, W - 80); para(T.regroup, W / 2, H * 0.4 + 120, 30, C.soft, W - 80); } }
 }
-function cross(b, off) { // quatre flèches ; entre deux, on marche en diagonale
-  const k = b.s / 3; ctx.globalAlpha = off ? 0.35 : 1; for (const [dx, dy, a] of [[0, -1, -90], [1, 0, 0], [0, 1, 90], [-1, 0, 180]]) { const on = !off && ((dx && pad.x === dx) || (dy && pad.y === dy)), x = b.x + (1 + dx) * k, y = b.y + (1 + dy) * k; slip(x + 2, y + 2, k - 4, k - 4, on ? '#6b4a16' : 'rgba(17,46,74,.9)', on ? C.amber : C.moon, 4, 14); ctx.save(); ctx.translate(x + k / 2, y + k / 2); ctx.rotate(a * Math.PI / 180); ART.cut(ctx, 'M26,0 L-15,-25 L-15,25Z', on ? C.amber : C.cream, C.ink, 4); ctx.restore(); } ctx.globalAlpha = 1;
+function stick(b, off) { // le joystick : un socle, un bouton rond qui suit le doigt
+  const x = b.x + b.s / 2, y = b.y + b.s / 2, on = pad.id !== null && !off, disc = (cx, cy, r, fill, edge, w) => { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = edge; ctx.lineWidth = w; ctx.stroke(); };
+  ctx.globalAlpha = off ? 0.35 : 1; disc(x, y, b.s * 0.47, 'rgba(17,46,74,.72)', C.moon, 4);
+  for (let i = 0; i < 4; i++) { ctx.save(); ctx.translate(x, y); ctx.rotate(i * Math.PI / 2); ctx.beginPath(); ctx.moveTo(b.s * 0.43, 0); ctx.lineTo(b.s * 0.37, -11); ctx.lineTo(b.s * 0.37, 11); ctx.closePath(); ctx.fillStyle = C.soft; ctx.fill(); ctx.restore(); }
+  disc(x + (off ? 0 : pad.kx), y + (off ? 0 : pad.ky), b.s * 0.2, on ? C.amber : '#24506d', on ? C.hot : C.cream, 5); ctx.globalAlpha = 1;
 }
 function round(id, x, y, w, h, icon, label, on, fn, cool = 0, active = false) {
   const p = zone(id, x, y, w, h, fn); slip(x, y + (p ? 3 : 0), w, h, on ? '#6b4a16' : 'rgba(17,46,74,.95)', !fn && !cool ? '#33536b' : on || active ? C.amber : C.moon, 4, 16); ctx.globalAlpha = fn ? 1 : 0.35; ART.prop(ctx, icon, x + w / 2 + (icon === 'bottes' ? 5 : 0), y + h * 0.39, h / 92); ctx.globalAlpha = 1; fitText(label, x + w / 2, y + h - 25, tall ? 27 : 24, w - 14, fn ? C.cream : C.soft, 'center', 700); if (cool) text(String(cool), x + w / 2, y + h * 0.39, h * 0.38, active ? C.amber : C.cream, 'center', 800);
