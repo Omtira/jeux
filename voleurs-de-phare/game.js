@@ -7,7 +7,7 @@
 // ---- Built to be checked ----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value });
-const STEP = 1 / 60, T = window.T_, { C, HERO } = ART, U = ART.T;
+const MANUAL = params.get('manual') === '1', STEP = 1 / 60, T = window.T_, { C, HERO } = ART, U = ART.T;
 let W = 1280, H = 720, tall = false;
 const TITLE_FONT = "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif", FONT = "'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
 const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 };
@@ -17,8 +17,9 @@ const events = [], JOURNAL = params.get('journal') === '1' ? new Map() : null; /
 // ---- Screen ---------------------------------------------------------------------------
 const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
 const nameBox = document.getElementById('name'), codeBox = document.getElementById('code');
-const deep = document.getElementById('world'), has3d = WORLD.start(deep); // la 3D est dessous, les textes et boutons dessus
+const deep = document.getElementById('world'), has3d = WORLD.start(deep, readLevel()); // la 3D est dessous, les textes et boutons dessus
 const cam = { x: 9, y: 58, free: false };
+function readLevel() { try { return Math.max(0, Math.min(2, JSON.parse(localStorage.getItem('voleurs-de-phare') || '{}').level | 0)); } catch (e) { return 0; } }
 let scale = 1, seenW = 0;
 function fit() {
   if ((document.activeElement === nameBox || document.activeElement === codeBox) && seenW === innerWidth) return; // le clavier du téléphone est ouvert
@@ -195,6 +196,9 @@ const toWorld = (x, y) => WORLD.toWorld(x, y), toScreen = (x, y, h) => WORLD.toS
 function blindAt(v, x, y) { const c = SIM.tile(x, y); if (c === 'G') return !v.open[0]; if (c === 'D') return !v.open[1]; if (c === 'S') return !v.open[x < 9 ? 3 : 4]; return c === '#' || c === 'T' || c === 'c'; }
 const FX = { pas: ['run_noise', '#b9d3dc', 0.05], siffle: ['whistle', '#b69cff', 0.12], phare: [2.4, '#ff5a48', 0.14], alerte: [2.4, '#ff5a48', 0.14], assomme: [1.2, '#ff9d4a', 0.16], libre: [1.6, '#7fe3a0', 0.12], ouvre: [1.6, '#7fe3a0', 0.12], herse: [1.6, '#7fe3a0', 0.12], lampe: [1.4, '#ffc35a', 0.1], masque: [1.4, '#ffc35a', 0.1] };
 const paintOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+function waiting() { // l'île se charge encore
+  if (!has3d || WORLD.ready) return false; text(WORLD.failed ? T.loadFailed : T.loading, W / 2, H - 34, 28, WORLD.failed ? C.amber : C.soft); return true;
+}
 function drawWorld() {
   const v = view, p = mine(), rings = []; ctx.clearRect(0, 0, W, H); if (!has3d) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); para(T.no3d, W / 2, H / 2, 32, C.cream, W - 120); return; }
   for (const f of fx) { if (FX[f.k]) { const [r, col, w] = FX[f.k], k = f.t / 1.3; rings.push([f.x, f.y, (typeof r === 'string' ? tune[r] : r) * Math.min(1, k * 1.8), paintOf(col), Math.max(0, 1 - k), w]); } if (f.k === 'signal') rings.push([f.x, f.y, 0.55, paintOf(HERO[cast[f.s] ? cast[f.s].role : 'meche']), 1, 0.1]); }
@@ -286,7 +290,7 @@ const scenes = {
     draw() {
       backdrop(); if (tall) { text('Voleurs', 44, 120, 92, C.cream, 'left', 700, TITLE_FONT); text('de Phare', 44, 212, 92, C.amber, 'left', 700, TITLE_FONT); para(T.tag, 44, 330, 30, C.soft, 330, 'left'); }
       else { text(T.title, 70, 130, 84, C.cream, 'left', 700, TITLE_FONT); text(T.tag, 74, 200, 30, C.soft, 'left'); }
-      const x = tall ? 60 : 74, w = tall ? 600 : 460; let y = tall ? H * 0.6 : 250; show(nameBox, x, y, w, 76); y += 96; button('friends', T.friends, x, y, w, 92, () => { state.note = ''; scene = 'friends'; }); y += 108; button('solo', T.solo, x, y, w, 80, () => { scene = 'roles'; }, 'side'); y += 96; button('how', T.how, x, y, tall ? 440 : 330, 74, () => { state.from = 'title'; scene = 'help'; }, 'side'); sound2(x + (tall ? 456 : 346), y, tall ? 144 : 114);
+      const x = tall ? 60 : 74, w = tall ? 600 : 460; let y = tall ? H * 0.6 : 250; show(nameBox, x, y, w, 76); y += 96; button('friends', T.friends, x, y, w, 92, () => { state.note = ''; scene = 'friends'; }); y += 108; button('solo', T.solo, x, y, w, 80, () => { scene = 'roles'; }, 'side'); y += 96; button('how', T.how, x, y, tall ? 440 : 330, 74, () => { state.from = 'title'; scene = 'help'; }, 'side'); sound2(x + (tall ? 456 : 346), y, tall ? 144 : 114); waiting();
     },
   },
   help: {
@@ -319,12 +323,12 @@ const scenes = {
     },
   },
   play: {
-    update(dt) { if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; if (G) held = true; return; } state.t += dt; advance(dt); if (view && scene === 'play') { keys(dt); watch(dt); } },
-    draw() { if (!view) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); text(T.joining, W / 2, H / 2, 34); return; } drawWorld(); hud(); },
+    update(dt) { if (G && !online && has3d && !WORLD.ready && !WORLD.failed && !MANUAL) return; if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; if (G) held = true; return; } state.t += dt; advance(dt); if (view && scene === 'play') { keys(dt); watch(dt); } },
+    draw() { if (!view) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); text(T.joining, W / 2, H / 2, 34); return; } drawWorld(); hud(); if (has3d && !WORLD.ready) { ctx.fillStyle = 'rgba(5,14,28,.9)'; ctx.fillRect(0, 108, W, H); para(WORLD.failed ? T.loadFailed : T.loading, W / 2, H / 2, 34, C.cream, W - 100); } },
   },
   pause: {
     update(dt) { if (!G) { state.t += dt; advance(dt); if (view) watch(dt); } if (scene === 'pause' && (pressed('KeyP') || pressed('Escape'))) unpause(); },
-    draw() { if (!view) { scenes.play.draw(); return; } drawWorld(); buttons = []; ctx.fillStyle = 'rgba(5,14,28,.8)'; ctx.fillRect(0, 0, W, H); const x = W / 2 - 260, y = H / 2 - 230; text(T.paused, W / 2, y - 40, 64, C.cream, 'center', 700, TITLE_FONT); button('resume', T.resume, x, y + 20, 520, 96, unpause); button('how', T.how, x, y + 134, 520, 80, () => { state.from = 'pause'; scene = 'help'; }, 'side'); button('mute', muted ? T.soundOff : T.sound, x, y + 232, 520, 80, () => setMuted(!muted), 'side'); button('quit', T.quit, x, y + 330, 520, 80, leave, 'side'); },
+    draw() { if (!view) { scenes.play.draw(); return; } drawWorld(); buttons = []; ctx.fillStyle = 'rgba(5,14,28,.8)'; ctx.fillRect(0, 0, W, H); const x = W / 2 - 260, y = H / 2 - 270; text(T.paused, W / 2, y - 40, 64, C.cream, 'center', 700, TITLE_FONT); button('resume', T.resume, x, y + 20, 520, 96, unpause); button('how', T.how, x, y + 134, 520, 80, () => { state.from = 'pause'; scene = 'help'; }, 'side'); button('mute', muted ? T.soundOff : T.sound, x, y + 232, 520, 80, () => setMuted(!muted), 'side'); button('fine', T.fine[WORLD.level], x, y + 330, 520, 80, () => { WORLD.setLevel((WORLD.level + 1) % 3); saved.level = WORLD.level; keep(); }, 'side'); button('quit', T.quit, x, y + 428, 520, 80, leave, 'side'); },
   },
   results: {
     update(dt) { state.t += dt; if (pressed('Enter')) replay(); if (!G) advance(dt); },

@@ -10,6 +10,7 @@ window.T_ = {
   pick: 'Choisis ton personnage', start: 'En route', needTwo: 'Il faut au moins 2 joueurs', hostStarts: "L'hôte lance la partie", running: 'Une partie est en cours, tu entreras à la prochaine', free: 'place libre', you: 'toi', host: 'hôte',
   openFailed: "Le salon ne s'est pas ouvert. Vérifie ta connexion et réessaie.", noRoom: c => `Aucun salon ne porte le code ${c}.`, noNetwork: 'La connexion a échoué. Réessaie, ou change de réseau.', four: 'Le code a quatre lettres.', full: 'Ce salon est complet.', closed: "L'hôte a fermé le salon.", lostRoom: 'La connexion au salon est perdue.',
   no3d: 'Ce navigateur ne peut pas afficher la 3D. Essaie avec une version récente de Chrome ou de Safari.',
+  loading: "Chargement de l'île…", loadFailed: "L'île n'a pas pu se charger. Vérifie ta connexion, puis recharge la page.", fine: ['Image : fine', 'Image : moyenne', 'Image : légère'],
   invite: c => `Viens voler un phare avec moi. Code du salon : ${c}`,
   roles: {
     meche: { name: 'Mèche', job: 'crocheteuse', what: 'Ouvre les serrures et les cages 3 fois plus vite. Éteint les lampes.', button: 'Éteindre', none: 'Aucune lampe allumée assez près' },

@@ -64,7 +64,17 @@
   send_rate:    { value: 15,   min: 4,   max: 30,  step: 1 },    // états envoyés par seconde aux téléphones
   delay:        { value: 0.14, min: 0.04, max: 0.6, step: 0.02 }, // retard d'affichage qui absorbe les à-coups, s
 
-  cam_tilt:     { value: 56,   min: 35,  max: 85,  step: 1 },    // inclinaison de la caméra, degrés (90 : droit au-dessus)
-  cam_tall:     { value: 11,   min: 6,   max: 20,  step: 0.5 },  // cases visibles en largeur, téléphone tenu droit
+  cam_tilt:     { value: 52,   min: 35,  max: 85,  step: 1 },    // inclinaison de la caméra, degrés (90 : droit au-dessus)
+  cam_tall:     { value: 10,   min: 6,   max: 20,  step: 0.5 },  // cases visibles en largeur, téléphone tenu droit
   cam_wide:     { value: 20,   min: 10,  max: 34,  step: 0.5 },  // la même chose, écran large
+
+  exposure:     { value: 1.1,  min: 0.3, max: 3,   step: 0.05 }, // clarté générale de l'image
+  moon:         { value: 1.1,  min: 0,   max: 5,   step: 0.05 },
+  sky:          { value: 0.3,  min: 0,   max: 3,   step: 0.02 },  // lumière qui vient du ciel
+  sky_seen:     { value: 0.05, min: 0,   max: 1,   step: 0.005 }, // le ciel lui-même
+  beam_light:   { value: 5,    min: 0,   max: 30,  step: 0.5 },
+  lamp_light:   { value: 4.5,    min: 0,   max: 30,  step: 0.5 },
+  lantern_light: { value: 7,   min: 0,   max: 30,  step: 0.5 },   // la lumière des gardes : c'est leur regard
+  bloom:        { value: 0.28, min: 0,   max: 1.5, step: 0.02 },
+  wet:          { value: 0.8,  min: 0,   max: 1,   step: 0.05 },  // pavés mouillés
 };
