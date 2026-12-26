@@ -25,6 +25,8 @@
   html, body { margin: 0; height: 100%; background: #071326; overflow: hidden; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
   body { font-variant-numeric: tabular-nums; }
   canvas { display: block; margin: 0 auto; }
+  #world { position: absolute; left: 0; right: 0; top: 0; }
+  #game { position: relative; z-index: 1; }
   input { position: fixed; z-index: 2; box-sizing: border-box; padding: 0 14px; text-align: center; color: #0d2038; background: #f6ecd2; border: 0; border-radius: 6px; font: 700 18px 'Segoe UI', Roboto, sans-serif; -webkit-user-select: text; user-select: text; }
   input:focus-visible { outline: 3px solid #ffc35a; outline-offset: 3px; }
   #code { text-transform: uppercase; letter-spacing: 0.14em; }
@@ -32,13 +34,16 @@
 </style>
 </head>
 <body>
+<canvas id="world" aria-hidden="true"></canvas>
 <canvas id="game" aria-label="Voleurs de Phare, un jeu d'infiltration en équipe"></canvas>
 <input id="name" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Ton prénom" placeholder="Ton prénom" hidden>
 <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code du salon" placeholder="CODE" hidden>
+<script src="vendor/three.js"></script>
 <script src="config.js"></script>
 <script src="plan.js"></script>
 <script src="sim.js"></script>
 <script src="art.js"></script>
+<script src="world3d.js"></script>
 <script src="words.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script src="net.js"></script>

@@ -63,4 +63,8 @@
 
   send_rate:    { value: 15,   min: 4,   max: 30,  step: 1 },    // états envoyés par seconde aux téléphones
   delay:        { value: 0.14, min: 0.04, max: 0.6, step: 0.02 }, // retard d'affichage qui absorbe les à-coups, s
+
+  cam_tilt:     { value: 56,   min: 35,  max: 85,  step: 1 },    // inclinaison de la caméra, degrés (90 : droit au-dessus)
+  cam_tall:     { value: 11,   min: 6,   max: 20,  step: 0.5 },  // cases visibles en largeur, téléphone tenu droit
+  cam_wide:     { value: 20,   min: 10,  max: 34,  step: 0.5 },  // la même chose, écran large
 };

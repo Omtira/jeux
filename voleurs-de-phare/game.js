@@ -17,7 +17,8 @@ const events = [], JOURNAL = params.get('journal') === '1' ? new Map() : null; /
 // ---- Screen ---------------------------------------------------------------------------
 const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
 const nameBox = document.getElementById('name'), codeBox = document.getElementById('code');
-const veil = document.createElement('canvas'), vx = veil.getContext('2d'); // calque de lumière, à demi-taille
+const deep = document.getElementById('world'), has3d = WORLD.start(deep); // la 3D est dessous, les textes et boutons dessus
+const cam = { x: 9, y: 58, free: false };
 let scale = 1, seenW = 0;
 function fit() {
   if ((document.activeElement === nameBox || document.activeElement === codeBox) && seenW === innerWidth) return; // le clavier du téléphone est ouvert
@@ -25,7 +26,8 @@ function fit() {
   scale = Math.min(innerWidth / W, innerHeight / H); const r = scale * Math.min(3, devicePixelRatio || 1);
   canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
   canvas.style.width = Math.round(W * scale) + 'px'; canvas.style.height = Math.round(H * scale) + 'px'; canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * scale) / 2)) + 'px';
-  ctx.setTransform(r, 0, 0, r, 0, 0); veil.width = W / 2; veil.height = H / 2; placed.clear();
+  ctx.setTransform(r, 0, 0, r, 0, 0); placed.clear();
+  for (const k of ['width', 'height', 'marginTop']) deep.style[k] = canvas.style[k]; WORLD.size(Math.round(W * scale), Math.round(H * scale)); WORLD.aim(cam, W, H, tune);
 }
 const placed = new Map();
 function place(el, x, y, w, h) { // pose un vrai champ de saisie sur le dessin
@@ -58,7 +60,7 @@ canvas.addEventListener('pointerdown', e => { startAudio(); if (typing()) docume
 canvas.addEventListener('pointermove', e => {
   if (!touch || touch.id !== e.pointerId) return; const [x, y] = at(e);
   if (!touch.drag && Math.hypot(x - touch.x0, y - touch.y0) > 26) touch.drag = true;
-  if (touch.drag && !touch.b && scene === 'play') { cam.free = true; cam.x = clamp(cam.x - (x - touch.x) / U, 2, SIM.W - 2); cam.y = clamp(cam.y - (y - touch.y) / U, 2, SIM.H - 2); }
+  if (touch.drag && !touch.b && scene === 'play') { const a = toWorld(touch.x, touch.y), b = toWorld(x, y); cam.free = true; cam.x = clamp(cam.x - b[0] + a[0], 2, SIM.W - 2); cam.y = clamp(cam.y - b[1] + a[1], 2, SIM.H - 2); WORLD.aim(cam, W, H, tune); }
   touch.x = x; touch.y = y;
 });
 canvas.addEventListener('pointerup', e => {
@@ -109,7 +111,6 @@ let invited = NET.cleanCode(params.get('salon')); if (!NET.isCode(invited)) invi
 
 // ---- La partie vue d'ici ----------------------------------------------------------------------
 let scene, state, G = null, me = 0, cast = [], online = false, view = null, buf = [], off = null, jit = 0, late = 0.14, held = false;
-const cam = { x: 9, y: 58, free: false };
 let aim = '', mark = null, runOn = false, lastEvent = 0, fx = [], tips = {}, tip = null, note = '', noteT = 0, endT = 0, prev = null, stride = {}, asked = false;
 function reset() { state = { t: 0, score: 0, gained: '' }; }
 function begin(players, seat, seed) { // seed null : la partie se calcule chez l'hôte
@@ -145,7 +146,7 @@ function tapWorld(x, y) {
   if (aim === 'signal') { aim = ''; order({ k: 'ping', x: wx, y: wy }); return; }
   if (aim === 'skill') { aim = ''; order({ k: 'skill', x: wx, y: wy }); return; }
   if (p.caged >= 0) return;
-  let best = null, bd = 0.95; for (const th of SIM.THINGS) if (useful(v, th)) { const d = Math.min(SIM.dist(wx, wy, th.x, th.y), SIM.dist(wx, wy, th.x, th.y - 1.05)); if (d < bd) { bd = d; best = th; } }
+  let best = null, bd = 0.95; for (const th of SIM.THINGS) if (useful(v, th)) { const [ix, iy] = toScreen(th.x, th.y, ICON_H), d = Math.min(SIM.dist(wx, wy, th.x, th.y), Math.hypot(x - ix, y - iy) / U); if (d < bd) { bd = d; best = th; } }
   cam.free = false; tips.moved = true;
   if (best) { order({ k: 'act', n: best.n }); mark = { x: best.x, y: best.y, t: 0, act: true }; } else { order({ k: 'go', x: wx, y: wy }); mark = { x: wx, y: wy, t: 0 }; }
 }
@@ -188,57 +189,21 @@ function coach(p, v) { // les conseils, un à la fois, au moment où ils servent
   give('move', !tips.moved); give('gate', v.zone === 0 && p.y < 47); give('cone', near('douanier', 9)); give('bush', SIM.dist(p.x, p.y, 5.5, 55.5) < 5 && near('douanier', 14)); give('beam', v.zone === 1 && v.lens.st === 0); give('watch', near('vigie', 9)); give('dog', near('chien', 6)); give('carry', v.lens.by === me && cast.length > 1);
 }
 
-// ---- Dessiner le monde ------------------------------------------------------------------------
-const midY = () => tall ? H * 0.5 : H * 0.52;
-const toWorld = (x, y) => [(x - W / 2) / U + cam.x, (y - midY()) / U + cam.y], toScreen = (x, y) => [(x - cam.x) * U + W / 2, (y - cam.y) * U + midY()];
+// ---- Dessiner le monde : la 3D dessous, les repères dessus -----------------------------------------
+const ICON_H = 1.75; // hauteur des icônes à toucher, en cases
+const toWorld = (x, y) => WORLD.toWorld(x, y), toScreen = (x, y, h) => WORLD.toScreen(x, y, h);
 function blindAt(v, x, y) { const c = SIM.tile(x, y); if (c === 'G') return !v.open[0]; if (c === 'D') return !v.open[1]; if (c === 'S') return !v.open[x < 9 ? 3 : 4]; return c === '#' || c === 'T' || c === 'c'; }
-function sightPath(c, v, g) {
-  const r = g.kind === 'vigie' ? tune.watch_see : tune.guard_see, half = SIM.rad(g.kind === 'vigie' ? tune.watch_angle : tune.guard_angle), n = 18; c.beginPath(); c.moveTo(g.x * U, g.y * U);
-  for (let i = 0; i <= n; i++) { const a = g.a - half + 2 * half * i / n, dx = Math.cos(a), dy = Math.sin(a); let d = 0.2; while (d < r && !blindAt(v, g.x + dx * d, g.y + dy * d)) d += 0.12; d = Math.min(d, r); c.lineTo((g.x + dx * d) * U, (g.y + dy * d) * U); } c.closePath(); return r;
-}
-function glow(c, x, y, r, col, a) { const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(${col},${a})`); g.addColorStop(1, `rgba(${col},0)`); c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2); }
+const FX = { pas: ['run_noise', '#b9d3dc', 0.05], siffle: ['whistle', '#b69cff', 0.12], phare: [2.4, '#ff5a48', 0.14], alerte: [2.4, '#ff5a48', 0.14], assomme: [1.2, '#ff9d4a', 0.16], libre: [1.6, '#7fe3a0', 0.12], ouvre: [1.6, '#7fe3a0', 0.12], herse: [1.6, '#7fe3a0', 0.12], lampe: [1.4, '#ffc35a', 0.1], masque: [1.4, '#ffc35a', 0.1] };
+const paintOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
 function drawWorld() {
-  const v = view, ox = W / 2 - cam.x * U, oy = midY() - cam.y * U, beams = v.lens.st === 0; const seen = (x, y, m = 2) => { const [a, b] = toScreen(x, y); return a > -m * U && a < W + m * U && b > -m * U && b < H + m * U; };
-  ctx.fillStyle = C.water; ctx.fillRect(0, 0, W, H); ctx.save(); ctx.translate(ox, oy);
-  const sy = Math.max(0, -oy), sh = Math.min(SIM.H * U - sy, H + Math.min(0, -oy) + U); if (sh > 0) ctx.drawImage(ART.world, 0, sy, SIM.W * U, sh, 0, sy, SIM.W * U, sh);
-  if (beams) { ctx.globalAlpha = 0.34; ctx.drawImage(ART.shade(tune.shadow, tune.beam_reach), 0, 0, SIM.W * U, SIM.H * U); ctx.globalAlpha = 1; } // l'ombre où le phare ne passe pas
-  SIM.LAMPS.forEach(([x, y], i) => { if (!v.lamps[i] && seen(x, y, 4)) glow(ctx, (x + 0.5) * U, (y + 0.4) * U, tune.lamp_reach * U * 1.1, '255,195,90', 0.42); });
-  ctx.restore();
-  if (beams) { // le faisceau : un calque dont on découpe les ombres
-    vx.setTransform(1, 0, 0, 1, 0, 0); vx.globalCompositeOperation = 'source-over'; vx.clearRect(0, 0, veil.width, veil.height); vx.setTransform(0.5, 0, 0, 0.5, ox / 2, oy / 2);
-    const [tx, ty] = PLAN.tower, a = SIM.beamAt(v.t, tune), w = SIM.rad(tune.beam_angle), R = tune.beam_reach * U;
-    for (const b of [a, a + Math.PI]) { const g = vx.createRadialGradient(tx * U, ty * U, 0, tx * U, ty * U, R); g.addColorStop(0, 'rgba(255,205,110,.75)'); g.addColorStop(0.7, 'rgba(255,205,110,.5)'); g.addColorStop(1, 'rgba(255,205,110,.12)'); vx.fillStyle = g; vx.beginPath(); vx.moveTo(tx * U, ty * U); vx.arc(tx * U, ty * U, R, b - w, b + w); vx.closePath(); vx.fill(); }
-    vx.globalCompositeOperation = 'destination-out'; vx.drawImage(ART.shade(tune.shadow, tune.beam_reach), 0, 0, SIM.W * U, SIM.H * U); ctx.drawImage(veil, 0, 0, W, H);
-  }
-  ctx.save(); ctx.translate(ox, oy);
-  for (const g of v.guards) if (g.st !== 'dort' && seen(g.x, g.y, 7)) {
-    const hot = g.st === 'chasse' ? 1 : g.sus, col = `${255},${Math.round(lerp(205, 70, hot))},${Math.round(lerp(120, 60, hot))}`;
-    if (g.kind === 'chien') { ctx.beginPath(); ctx.arc(g.x * U, g.y * U, tune.dog_smell * U, 0, 7); ctx.fillStyle = `rgba(${col},.16)`; ctx.fill(); ctx.setLineDash([14, 12]); ctx.strokeStyle = `rgba(${col},.75)`; ctx.lineWidth = 4; ctx.stroke(); ctx.setLineDash([]); }
-    else { const r = sightPath(ctx, v, g), gr = ctx.createRadialGradient(g.x * U, g.y * U, 0, g.x * U, g.y * U, r * U); gr.addColorStop(0, `rgba(${col},.55)`); gr.addColorStop(1, `rgba(${col},.2)`); ctx.fillStyle = gr; ctx.fill(); ctx.strokeStyle = `rgba(${col},.7)`; ctx.lineWidth = 2.5; ctx.stroke(); }
-  }
-  ART.gate(ctx, 8, 10, 41, v.open[0], 'portail'); ART.gate(ctx, 8, 10, 18, v.open[1], 'porte'); ART.gate(ctx, 8, 10, 11, v.open[2] ? 1 : v.turned, 'herse'); ART.gate(ctx, 7, 8, 24, v.open[3], 'portail'); ART.gate(ctx, 10, 11, 24, v.open[4], 'portail');
-  for (const n of [2, 3]) { const th = SIM.THINGS[n]; ctx.save(); ctx.translate(th.x * U, th.y * U - 4); ctx.rotate((n === 2 ? 1 : -1) * (v.wheels[n - 2] && !v.open[2] ? v.t * 3 : v.turned * 6)); ART.prop(ctx, 'roue', 0, 0, 1); ctx.restore(); }
-  const bob = calm ? 0 : Math.sin(state.t * 3) * 3; for (const k of v.keys) if (!k.got) { glow(ctx, k.x * U, k.y * U, 50, '255,195,90', 0.5); ART.prop(ctx, 'cle', k.x * U, k.y * U + bob, 1.2); } for (const k of v.loot) if (!k.got) { glow(ctx, k.x * U, k.y * U, 46, '255,195,90', 0.3); ART.prop(ctx, 'caisse', k.x * U, k.y * U, 1); }
-  const all = []; // du plus loin au plus proche
-  if (seen(9, 3, 6)) all.push([6.2, () => ART.tower(ctx, v.t, beams)]);
-  SIM.LAMPS.forEach(([x, y], i) => { if (seen(x, y)) all.push([y + 0.7, () => ART.lamp(ctx, (x + 0.5) * U, (y + 0.5) * U, !v.lamps[i])]); });
-  for (const b of BUSHES) if (seen(...b)) all.push([b[1] + 0.85, () => ART.bush(ctx, (b[0] + 0.5) * U, (b[1] + 0.62) * U, calm ? 0 : Math.sin(state.t * 1.3 + b[0]) * 0.03)]);
-  for (const g of v.guards) if (seen(g.x, g.y)) { const w = stride['g' + g.n] || { a: 0, on: 0 }; all.push([g.y, () => { ART.figure(ctx, g.kind, g.x * U, g.y * U + 14, 1.02, { left: Math.cos(g.a) < 0, moving: w.on > 0, walk: w.a, flat: g.st === 'dort', out: g.st === 'dort' }); guardMark(g); }]); }
-  v.players.forEach((p, i) => { if (!seen(p.x, p.y)) return; all.push([p.y + 0.01, () => { ART.figure(ctx, cast[i].role, p.x * U, p.y * U + 14, 1.02, { left: Math.cos(p.a) < -0.05, moving: p.moving, walk: stride[i], mask: p.masked, alpha: p.away ? 0.35 : p.hidden ? 0.6 : 1 }); if (v.lens.st === 1 && v.lens.by === i) ART.prop(ctx, 'lentille', p.x * U, p.y * U - 74, 1.05); }]); });
-  if (v.lens.st === 2) all.push([v.lens.y, () => { glow(ctx, v.lens.x * U, v.lens.y * U, 80, '255,195,90', 0.6); ART.prop(ctx, 'lentille', v.lens.x * U, v.lens.y * U + bob, 1.15); }]);
-  CAGES.forEach(th => all.push([th.y + 0.35, () => cageBars(th, v)])); all.sort((a, b) => a[0] - b[0]).forEach(a => a[1]()); ctx.restore();
-  if (!beams) { // le phare est éteint : on ne voit plus qu'autour des amis et des lanternes
-    vx.setTransform(1, 0, 0, 1, 0, 0); vx.globalCompositeOperation = 'source-over'; vx.clearRect(0, 0, veil.width, veil.height); vx.fillStyle = 'rgba(3,8,18,.8)'; vx.fillRect(0, 0, veil.width, veil.height); vx.globalCompositeOperation = 'destination-out'; vx.setTransform(0.5, 0, 0, 0.5, ox / 2, oy / 2);
-    for (const p of v.players) if (p.caged < 0 && !p.away) { glow(vx, p.x * U, p.y * U, 5.2 * U, '0,0,0', 1); glow(vx, p.x * U, p.y * U, 3.4 * U, '0,0,0', 0.9); } for (const g of v.guards) if (g.st !== 'dort') glow(vx, g.x * U, g.y * U, (g.kind === 'chien' ? 2.4 : 3.8) * U, '0,0,0', 0.9); SIM.LAMPS.forEach(([x, y], i) => { if (!v.lamps[i]) glow(vx, (x + 0.5) * U, (y + 0.5) * U, 3.4 * U, '0,0,0', 0.9); }); glow(vx, 9 * U, 62 * U, 4 * U, '0,0,0', 0.8);
-    ctx.drawImage(veil, 0, 0, W, H);
-  }
-  ctx.save(); ctx.translate(ox, oy); overWorld(v); ctx.restore();
+  const v = view, p = mine(), rings = []; ctx.clearRect(0, 0, W, H); if (!has3d) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); para(T.no3d, W / 2, H / 2, 32, C.cream, W - 120); return; }
+  for (const f of fx) { if (FX[f.k]) { const [r, col, w] = FX[f.k], k = f.t / 1.3; rings.push([f.x, f.y, (typeof r === 'string' ? tune[r] : r) * Math.min(1, k * 1.8), paintOf(col), Math.max(0, 1 - k), w]); } if (f.k === 'signal') rings.push([f.x, f.y, 0.55, paintOf(HERO[cast[f.s] ? cast[f.s].role : 'meche']), 1, 0.1]); }
+  WORLD.aim(cam, W, H, tune); WORLD.render({ v, cast, me, t: state.t, calm, tune, stride, mark, aimSkill: aim === 'skill' ? [p.x, p.y, tune.whistle_far] : null, fx: rings, blind: blindAt, at: cam });
+  for (const g of v.guards) guardMark(g); overWorld(v);
 }
-const BUSHES = []; PLAN.rows.forEach((r, y) => [...r].forEach((k, x) => { if (k === 'b') BUSHES.push([x, y]); })); const CAGES = SIM.THINGS.filter(t => t.k === 'cage');
-function cageBars(th, v) { const x = th.x * U, y = th.y * U; ctx.strokeStyle = '#a9bec6'; ctx.lineWidth = 5; ctx.beginPath(); for (let i = -27; i <= 27; i += 13.5) { ctx.moveTo(x + i, y - 60); ctx.lineTo(x + i, y + 24); } ctx.stroke(); ART.cut(ctx, `M${x - 33},${y - 66} l66,0 l0,9 l-66,0Z M${x - 33},${y + 20} l66,0 l0,9 l-66,0Z`, '#6f8792', C.ink); }
 function guardMark(g) { // ce qu'il pense, au-dessus de sa tête
-  const x = g.x * U, y = g.y * U - (g.kind === 'vigie' ? 102 : g.kind === 'chien' ? 52 : 82);
-  if (g.st === 'dort') { text('z', x + 4, y + 44, 26, C.soft, 'center', 700); text('z', x + 20, y + 28, 32, C.soft, 'center', 700); return; }
+  const [x, y] = toScreen(g.x, g.y, g.st === 'dort' ? 0.6 : g.kind === 'vigie' ? 2.3 : g.kind === 'chien' ? 1.1 : 1.75); if (x < -50 || x > W + 50 || y < -50 || y > H + 50) return;
+  if (g.st === 'dort') { text('z', x + 4, y - 4, 26, C.soft, 'center', 700); text('z', x + 20, y - 20, 32, C.soft, 'center', 700); return; }
   if (g.st === 'chasse') { ART.cut(ctx, `M${x - 7},${y - 28} l14,0 l-3,20 l-8,0Z M${x - 5},${y - 3} l10,0 l0,9 l-10,0Z`, C.red, C.cream, 5); return; }
   if (g.sus > 0.05) { ctx.fillStyle = C.ink; ctx.fillRect(x - 24, y - 12, 48, 12); ctx.fillStyle = g.sus > 0.6 ? C.red : C.amber; ctx.fillRect(x - 21, y - 9, 42 * g.sus, 6); return; }
   if (g.st === 'va' || g.st === 'cherche') text('?', x, y - 8, 38, C.amber, 'center', 800);
@@ -248,21 +213,14 @@ function overWorld(v) {
   const p = mine(), pulse = calm ? 1 : 1 + Math.sin(state.t * 4) * 0.05;
   for (const th of SIM.THINGS) if (useful(v, th)) { // l'icône à toucher, et l'avancement
     if (th.k === 'cage' && p.caged === th.n - 7) continue; const d = SIM.dist(p.x, p.y, th.x, th.y); if (d > (th.k === 'cage' ? 30 : 7)) continue;
-    const x = th.x * U, y = (th.y - 1.05) * U, w = th.k === 'roue' ? v.turned : v.work[th.n]; ctx.save(); ctx.translate(x, y); ctx.scale(pulse, pulse); slipAt(-34, -34, 68, 68, 'rgba(13,32,56,.92)', C.amber); ART.prop(ctx, ICON[th.k], 0, 0, th.k === 'lentille' ? 1 : 1.15); ctx.restore();
+    const [x, y] = toScreen(th.x, th.y, ICON_H), w = th.k === 'roue' ? v.turned : v.work[th.n]; ctx.save(); ctx.translate(x, y); ctx.scale(pulse, pulse); slipAt(-34, -34, 68, 68, 'rgba(13,32,56,.92)', C.amber); ART.prop(ctx, ICON[th.k], 0, 0, th.k === 'lentille' ? 1 : 1.15); ctx.restore();
     if (w > 0) { ctx.fillStyle = C.ink; ctx.fillRect(x - 46, y + 40, 92, 16); ctx.fillStyle = C.good; ctx.fillRect(x - 43, y + 43, 86 * Math.min(1, w), 10); }
   }
-  v.players.forEach((q, i) => {
-    const x = q.x * U, y = q.y * U; if (i === me && q.caged < 0) { ctx.strokeStyle = HERO[cast[i].role]; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(x, y + 14, 31, 12, 0, 0, 7); ctx.stroke(); }
-    if (i !== me) { const n = cast[i].name; ctx.font = `700 25px ${FONT}`; const w = ctx.measureText(n).width + 18; ctx.fillStyle = 'rgba(7,19,38,.8)'; ctx.fillRect(x - w / 2, y + 27, w, 32); text(n, x, y + 44, 25, HERO[cast[i].role], 'center', 700); }
-    if (q.spot > 0.05 && q.caged < 0) { ctx.strokeStyle = `rgba(255,90,72,${0.4 + q.spot * 0.6})`; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(x, y + 14, 38, 17, 0, -Math.PI / 2, -Math.PI / 2 + q.spot * Math.PI * 2); ctx.stroke(); }
-  });
-  if (cast[me].role === 'bosco' && p.caged < 0 && p.cool <= 0) { const g = backOf(p); if (g) ART.prop(ctx, 'bosco', g.x * U, g.y * U - 112, 1.2 * pulse); }
-  if (aim === 'skill') { ctx.setLineDash([16, 14]); ctx.strokeStyle = C.amber; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(p.x * U, p.y * U, tune.whistle_far * U, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
-  if (mark) { const k = mark.t / 0.7; ctx.strokeStyle = `rgba(246,236,210,${1 - k})`; ctx.lineWidth = 5; const s = 26 - k * 12; for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4; ctx.beginPath(); ctx.moveTo(mark.x * U + Math.cos(a) * s, mark.y * U + Math.sin(a) * s); ctx.lineTo(mark.x * U + Math.cos(a) * (s - 12), mark.y * U + Math.sin(a) * (s - 12)); ctx.stroke(); } }
+  v.players.forEach((q, i) => { if (i === me) return; const [x, y] = toScreen(q.x, q.y + 0.5), n = cast[i].name; ctx.font = `700 25px ${FONT}`; const w = ctx.measureText(n).width + 18; ctx.fillStyle = 'rgba(7,19,38,.8)'; ctx.fillRect(x - w / 2, y + 4, w, 32); text(n, x, y + 21, 25, HERO[cast[i].role], 'center', 700); });
+  if (cast[me].role === 'bosco' && p.caged < 0 && p.cool <= 0) { const g = backOf(p); if (g) { const [x, y] = toScreen(g.x, g.y, 2.2); ART.prop(ctx, 'bosco', x, y, 1.2 * pulse); } }
   for (const f of fx) {
-    const x = f.x * U, y = f.y * U, ring = (r, col, w = 5) => { const k = f.t / 1.3; ctx.strokeStyle = `rgba(${col},${Math.max(0, 1 - k)})`; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(x, y, r * U * Math.min(1, k * 1.8), 0, 7); ctx.stroke(); };
-    if (f.k === 'pas') ring(tune.run_noise, '185,211,220', 3); if (f.k === 'siffle') { ring(tune.whistle, '182,156,255', 6); ART.prop(ctx, 'zephyr', x, y - 20, 1); } if (f.k === 'phare' || f.k === 'alerte') ring(2.4, '255,90,72', 7); if (f.k === 'assomme') ring(1.2, '255,157,74', 8); if (f.k === 'libre' || f.k === 'ouvre' || f.k === 'herse') ring(1.6, '127,227,160', 6); if (f.k === 'lampe' || f.k === 'masque') ring(1.4, '255,195,90', 5); if (f.k === 'cle' || f.k === 'caisse') ART.prop(ctx, f.k, x, y - 60 - f.t * 40, 1.2);
-    if (f.k === 'signal') { const h = Math.abs(Math.sin(f.t * 4)) * 14, col = HERO[cast[f.s] ? cast[f.s].role : 'meche']; ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(x, y, 34, 14, 0, 0, 7); ctx.stroke(); ART.cut(ctx, `M${x},${y - 6 - h} l-20,-30 l12,0 l0,-26 l16,0 l0,26 l12,0Z`, col, C.ink, 5); }
+    const [x, y] = toScreen(f.x, f.y, 0); if (f.k === 'siffle') ART.prop(ctx, 'zephyr', x, y - 20, 1); if (f.k === 'cle' || f.k === 'caisse') ART.prop(ctx, f.k, x, y - 70 - f.t * 40, 1.2);
+    if (f.k === 'signal') { const h = Math.abs(Math.sin(f.t * 4)) * 14, col = HERO[cast[f.s] ? cast[f.s].role : 'meche']; ART.cut(ctx, `M${x},${y - 6 - h} l-20,-30 l12,0 l0,-26 l16,0 l0,26 l12,0Z`, col, C.ink, 5); }
   }
 }
 function slipAt(x, y, w, h, f, e) { slip(x, y, w, h, f, e, 3, 10); }
@@ -286,11 +244,11 @@ function hud() {
   const [say1, gx, gy] = goal(v), cx = tall ? 336 : W / 2; para(p.caged >= 0 ? T.caged : say1, cx, 58, tall ? 28 : 30, p.caged >= 0 ? C.amber : C.cream, tall ? 330 : 700, 'center', 700);
   const left = tune.dawn - v.t; text(mmss(left), W - 160, 58, 32, left < 90 ? C.red : C.cream, 'center', 700); zone('menu', W - 104, 8, 100, 100, () => { scene = 'pause'; if (G) held = true; }); ART.prop(ctx, 'menu', W - 56, 58, 1.15);
   let x = 16; const y = 116; v.players.forEach((q, i) => { // l'équipe
-    if (i === me) return; const ww = tall ? 222 : 230, col = HERO[cast[i].role]; slip(x, y, ww, 70, 'rgba(10,25,46,.86)', q.caged >= 0 ? C.amber : '#2f5b78', 3, 8); ctx.save(); ctx.beginPath(); ctx.rect(x, y, 60, 68); ctx.clip(); ART.figure(ctx, cast[i].role, x + 32, y + 66, 0.72, {}); ctx.restore();
+    if (i === me) return; const ww = tall ? 222 : 230, col = HERO[cast[i].role]; slip(x, y, ww, 70, 'rgba(10,25,46,.86)', q.caged >= 0 ? C.amber : '#2f5b78', 3, 8); ctx.save(); ctx.beginPath(); ctx.rect(x, y, 60, 68); ctx.clip(); WORLD.figure(ctx, cast[i].role, x + 32, y + 66, 0.72, {}); ctx.restore();
     const st = q.away ? T.left : q.caged >= 0 ? T.inCage : v.lens.st === 1 && v.lens.by === i ? null : ''; fitText(cast[i].name, x + 66, st ? y + 22 : y + 35, 26, ww - (st === null ? 116 : 78), col, 'left', 700); if (st) text(st, x + 66, y + 50, 24, C.amber, 'left'); if (st === null) ART.prop(ctx, 'lentille', x + ww - 28, y + 35, 0.9); x += ww + 11;
   });
   if (gx !== undefined && p.caged < 0) edgeArrow(gx, gy, C.amber, (a, b) => ART.prop(ctx, v.lens.st ? 'lentille' : 'serrure', a, b, 0.95));
-  v.players.forEach((q, i) => { if (i !== me && !q.away) edgeArrow(q.x, q.y, HERO[cast[i].role], (a, b) => { ctx.save(); ctx.beginPath(); ctx.rect(a - 28, b - 28, 56, 56); ctx.clip(); ART.figure(ctx, cast[i].role, a, b + 28, 0.66, {}); ctx.restore(); }); });
+  v.players.forEach((q, i) => { if (i !== me && !q.away) edgeArrow(q.x, q.y, HERO[cast[i].role], (a, b) => { ctx.save(); ctx.beginPath(); ctx.rect(a - 28, b - 28, 56, 56); ctx.clip(); WORLD.figure(ctx, cast[i].role, a, b + 28, 0.66, {}); ctx.restore(); }); });
   const by = H - big - (tall ? 30 : 16), sy = H - small - (tall ? 30 : 16);
   round('run', 18, sy, small, small, 'bottes', runOn ? T.run : T.walk, runOn, carrying ? null : toggleRun); round('signal', 18 + small + 14, sy, small, small, 'signal', T.signal, aim === 'signal', () => { aim = aim === 'signal' ? '' : 'signal'; });
   const can = p.caged < 0 && (carrying || p.cool <= 0); round('skill', W - big * 1.25 - 18, by, big * 1.25, big, carrying ? 'passe' : role, carrying ? T.pass : w.button, aim === 'skill' || (role === 'bosco' && can && !carrying && !!backOf(p)), can ? useSkill : null, !carrying && p.cool > 0 ? p.mask > 0 ? p.mask : p.cool : 0, p.mask > 0);
@@ -303,18 +261,15 @@ function round(id, x, y, w, h, icon, label, on, fn, cool = 0, active = false) {
 }
 
 // ---- Décor des menus -----------------------------------------------------------------------
-function backdrop(low = false) { // la mer, le rocher, le phare et son faisceau
-  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#081528'); g.addColorStop(0.7, '#143a56'); g.addColorStop(1, '#0c2238'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const x = tall ? W * 0.74 : W * 0.8, y = tall ? H * 0.43 : H * 0.74, s = tall ? 0.8 : 1.05, ly = y - 318 * s, a = calm ? 2.6 : state.t * 0.35; ctx.globalAlpha = low ? 0.35 : 1;
-  for (const b of [a, a + Math.PI]) { const q = Math.cos(b), gr = ctx.createLinearGradient(x, ly, x + (q > 0 ? 1 : -1) * W, ly); gr.addColorStop(0, `rgba(255,205,110,${0.75 * Math.abs(q)})`); gr.addColorStop(1, 'rgba(255,205,110,0)'); ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(x, ly); ctx.lineTo(x + q * W * 1.4, ly - 130 * Math.abs(q) - 30); ctx.lineTo(x + q * W * 1.4, ly + 150 * Math.abs(q) + 30); ctx.fill(); }
-  ART.cut(ctx, `M${x - 300},${y + 90} L${x - 190},${y + 6} L${x - 120},${y - 8} L${x + 130},${y - 8} L${x + 230},${y + 24} L${x + 420},${y + 100}Z`, '#0e2a40', C.wall, 4); ctx.save(); ctx.translate(x - 9 * U * s, y - 6 * U * s); ctx.scale(s, s); ART.tower(ctx, 0, true); ctx.restore();
-  ctx.globalAlpha = 1; for (let i = 0; i < 5; i++) { ctx.fillStyle = ['#12344f', '#102e47', '#0d273d', '#0b2135', '#091b2d'][i]; ctx.beginPath(); const by = y + 50 + i * (tall ? 46 : 32); ctx.moveTo(0, H); for (let j = 0; j <= 12; j++) ctx.lineTo(j * W / 12, by + Math.sin(j * 1.4 + i * 2 + (calm ? 0 : state.t * 0.6)) * 9); ctx.lineTo(W, H); ctx.fill(); }
+function backdrop(low = false) { // l'île vue de la mer, en 3D ; un voile sombre sous les textes
+  ctx.clearRect(0, 0, W, H); if (has3d) WORLD.menu(calm ? 0 : state.t, low, W, H, tune); else { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); }
+  if (low) { ctx.fillStyle = 'rgba(6,16,32,.62)'; ctx.fillRect(0, 0, W, H); return; }
+  const g = tall ? ctx.createLinearGradient(0, 0, 0, H) : ctx.createLinearGradient(0, 0, W * 0.62, 0); if (tall) { g.addColorStop(0, 'rgba(6,16,32,.8)'); g.addColorStop(0.26, 'rgba(6,16,32,0)'); g.addColorStop(0.5, 'rgba(6,16,32,0)'); g.addColorStop(0.75, 'rgba(6,16,32,.7)'); } else { g.addColorStop(0, 'rgba(6,16,32,.8)'); g.addColorStop(1, 'rgba(6,16,32,0)'); } ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 }
 function head(title) { text(title, W / 2, tall ? 92 : 58, tall ? 56 : 46, C.cream, 'center', 700, TITLE_FONT); }
-const crew = (x, y, s, gap) => SIM.ROLES.forEach((r, i) => ART.figure(ctx, r, x + i * gap, y, s, { left: i > 1 }));
 function roleCards(y, taken, chosen, pick) { // quatre cartes à toucher ; renvoie le bas
   const cw = tall ? 326 : 286, ch = tall ? 284 : 262, gap = 16, cols = tall ? 2 : 4, x0 = (W - cols * cw - (cols - 1) * gap) / 2;
-  SIM.ROLES.forEach((r, i) => { const x = x0 + (i % cols) * (cw + gap), yy = y + Math.floor(i / cols) * (ch + gap), on = r === chosen, by = taken(r), shut = !!by && !on; zone('role-' + r, x, yy, cw, ch, shut ? null : () => pick(r)); slip(x, yy, cw, ch, on ? '#24506d' : 'rgba(13,32,56,.94)', on ? HERO[r] : '#2f5b78', on ? 6 : 3); ctx.globalAlpha = shut ? 0.45 : 1; ART.figure(ctx, r, x + 58, yy + 116, 1.12, {}); text(T.roles[r].name, x + 116, yy + 44, 34, HERO[r], 'left', 700, TITLE_FONT); text(T.roles[r].job, x + 116, yy + 80, 25, C.soft, 'left'); para(T.roles[r].what, x + cw / 2, yy + 180, 24, C.cream, cw - 30); ctx.globalAlpha = 1; const foot = by || (online || ROOM.now ? T.free : ''); if (foot) fitText(foot, x + cw / 2, yy + ch - 24, 26, cw - 24, on ? C.amber : by ? C.cream : C.good, 'center', 700); });
+  SIM.ROLES.forEach((r, i) => { const x = x0 + (i % cols) * (cw + gap), yy = y + Math.floor(i / cols) * (ch + gap), on = r === chosen, by = taken(r), shut = !!by && !on; zone('role-' + r, x, yy, cw, ch, shut ? null : () => pick(r)); slip(x, yy, cw, ch, on ? '#24506d' : 'rgba(13,32,56,.94)', on ? HERO[r] : '#2f5b78', on ? 6 : 3); ctx.globalAlpha = shut ? 0.45 : 1; WORLD.figure(ctx, r, x + 60, yy + 114, 0.95, {}); text(T.roles[r].name, x + 116, yy + 44, 34, HERO[r], 'left', 700, TITLE_FONT); text(T.roles[r].job, x + 116, yy + 80, 25, C.soft, 'left'); para(T.roles[r].what, x + cw / 2, yy + 180, 24, C.cream, cw - 30); ctx.globalAlpha = 1; const foot = by || (online || ROOM.now ? T.free : ''); if (foot) fitText(foot, x + cw / 2, yy + ch - 24, 26, cw - 24, on ? C.amber : by ? C.cream : C.good, 'center', 700); });
   return y + (tall ? 2 : 1) * (ch + gap);
 }
 function joinTyped() { state.note = ''; ROOM.shut(); state.busy = T.joining; ROOM.enter(codeBox.value || invited, saved.name); }
@@ -324,13 +279,13 @@ function openRoom() { state.note = ''; state.busy = T.opening; ROOM.open(saved.n
 const scenes = {
   figures: { // chaque silhouette, côte à côte
     update(dt) { state.t += dt; },
-    draw() { ctx.fillStyle = C.ground; ctx.fillRect(0, 0, W, H); const l = [...SIM.ROLES, 'masque', ...SIM.KINDS], cols = tall ? 3 : 4; l.forEach((k, i) => { const x = W / (cols * 2) * (1 + 2 * (i % cols)), y = (tall ? 330 : 280) + Math.floor(i / cols) * (tall ? 380 : 320); ART.figure(ctx, k === 'masque' ? 'perle' : k, x, y, 2.1, { mask: k === 'masque' }); text(k === 'masque' ? 'Perle déguisée' : T.roles[k] ? T.roles[k].name : T.guards[k], x, y + 44, 30); }); },
+    draw() { ctx.fillStyle = C.ground; ctx.fillRect(0, 0, W, H); const l = [...SIM.ROLES, 'masque', ...SIM.KINDS], cols = tall ? 3 : 4; l.forEach((k, i) => { const x = W / (cols * 2) * (1 + 2 * (i % cols)), y = (tall ? 330 : 280) + Math.floor(i / cols) * (tall ? 380 : 320); WORLD.figure(ctx, k === 'masque' ? 'perle' : k, x, y, 2.1, { mask: k === 'masque' }); text(k === 'masque' ? 'Perle déguisée' : T.roles[k] ? T.roles[k].name : T.guards[k], x, y + 44, 30); }); },
   },
   title: {
     update(dt) { state.t += dt; if (pressed('Enter')) scene = 'roles'; },
     draw() {
-      backdrop(); if (tall) { text('Voleurs', 44, 120, 92, C.cream, 'left', 700, TITLE_FONT); text('de Phare', 44, 212, 92, C.amber, 'left', 700, TITLE_FONT); para(T.tag, 44, 330, 30, C.soft, 330, 'left'); crew(120, H * 0.56, 1.35, 125); }
-      else { text(T.title, 70, 130, 84, C.cream, 'left', 700, TITLE_FONT); text(T.tag, 74, 200, 30, C.soft, 'left'); crew(660, 600, 1.4, 105); }
+      backdrop(); if (tall) { text('Voleurs', 44, 120, 92, C.cream, 'left', 700, TITLE_FONT); text('de Phare', 44, 212, 92, C.amber, 'left', 700, TITLE_FONT); para(T.tag, 44, 330, 30, C.soft, 330, 'left'); }
+      else { text(T.title, 70, 130, 84, C.cream, 'left', 700, TITLE_FONT); text(T.tag, 74, 200, 30, C.soft, 'left'); }
       const x = tall ? 60 : 74, w = tall ? 600 : 460; let y = tall ? H * 0.6 : 250; show(nameBox, x, y, w, 76); y += 96; button('friends', T.friends, x, y, w, 92, () => { state.note = ''; scene = 'friends'; }); y += 108; button('solo', T.solo, x, y, w, 80, () => { scene = 'roles'; }, 'side'); y += 96; button('how', T.how, x, y, tall ? 440 : 330, 74, () => { state.from = 'title'; scene = 'help'; }, 'side'); sound2(x + (tall ? 456 : 346), y, tall ? 144 : 114);
     },
   },
@@ -377,7 +332,7 @@ const scenes = {
       const v = view; if (!v || !v.end) { backdrop(true); return; } const won = v.phase === 'gagne', e = v.end, r = ROOM.now, host = !online || (r && r.role === 'host'); backdrop(true);
       para(won ? T.won : v.why === 'aube' ? T.lostDawn : T.lostCage, W / 2, tall ? 120 : 56, tall ? 48 : 46, won ? C.amber : C.cream, W - 60, 'center', 700); let y = tall ? 190 : 96;
       const st = [won && e.all, won && e.kept, won && e.loot === 3]; if (won) { st.forEach((on, i) => { const x = W / 2 + (i - 1) * (tall ? 220 : 300); ART.prop(ctx, 'etoile', x, y + 40, 1.7, !on); para(i === 2 ? `${T.stars[2]} : ${e.loot}` : T.stars[i], x, y + 116, 25, on ? C.cream : C.soft, tall ? 205 : 280); }); y += 170; } else { para(T.lostHint[v.why] || '', W / 2, y + 40, 30, C.soft, W - 100); y += 100; }
-      text(`${T.time} ${mmss(v.t)}`, W / 2, y + 14, 30, C.cream); y += 46; const cw = tall ? 640 : 590, ch = tall ? 136 : 112; cast.forEach((c, i) => { const x = tall ? 40 : 40 + (i % 2) * 610, yy = y + (tall ? i : Math.floor(i / 2)) * (ch + 12), s = e.stats[i]; slip(x, yy, cw, ch, 'rgba(13,32,56,.95)', HERO[c.role]); ART.figure(ctx, c.role, x + 62, yy + ch - 14, 1.02, {}); text(c.name + (i === me && online ? ` (${T.you})` : ''), x + 126, yy + 32, 31, HERO[c.role], 'left', 700); const did = Object.keys(T.did).filter(k => k !== 'rien' && s[k] > 0).map(k => T.did[k](s[k])); para(did.length ? did.slice(0, 5).join(', ') : T.did.rien, x + 126, yy + (tall ? 86 : 74), 24, C.cream, cw - 146, 'left'); });
+      text(`${T.time} ${mmss(v.t)}`, W / 2, y + 14, 30, C.cream); y += 46; const cw = tall ? 640 : 590, ch = tall ? 136 : 112; cast.forEach((c, i) => { const x = tall ? 40 : 40 + (i % 2) * 610, yy = y + (tall ? i : Math.floor(i / 2)) * (ch + 12), s = e.stats[i]; slip(x, yy, cw, ch, 'rgba(13,32,56,.95)', HERO[c.role]); WORLD.figure(ctx, c.role, x + 62, yy + ch - 14, 1.02, {}); text(c.name + (i === me && online ? ` (${T.you})` : ''), x + 126, yy + 32, 31, HERO[c.role], 'left', 700); const did = Object.keys(T.did).filter(k => k !== 'rien' && s[k] > 0).map(k => T.did[k](s[k])); para(did.length ? did.slice(0, 5).join(', ') : T.did.rien, x + 126, yy + (tall ? 86 : 74), 24, C.cream, cw - 146, 'left'); });
       const by = H - (tall ? 220 : 180); if (host) { const n = online ? r.members.filter(m => m.again).length : 0; if (n) text(T.wants(n), W / 2, by - 26, 28, C.amber); button('again', T.again, W / 2 - 300, by, 600, 92, replay); if (online) button('room', T.backRoom, W / 2 - 300, by + 106, 390, 74, () => ROOM.toLobby(), 'side'); button('quit', T.quit, online ? W / 2 + 106 : W / 2 - 150, by + 106, online ? 194 : 300, 74, leave, 'side'); }
       else { button('again', asked ? T.againSent : T.againGuest, W / 2 - 300, by, 600, 92, asked ? null : replay); button('quit', T.quit, W / 2 - 150, by + 106, 300, 74, leave, 'side'); }
     },
@@ -397,16 +352,17 @@ function step() { if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
 let last, acc = 0;
 function tick() { const now = clock.now(); acc += Math.min(now - last, 0.25); last = now; while (acc >= STEP) { step(); acc -= STEP; } drawFrame(); }
 function drawFrame() { buttons = []; wanted.clear(); scenes[scene].draw(); for (const el of [nameBox, codeBox]) if (!wanted.has(el) && !el.hidden) { el.blur(); el.hidden = true; } }
-function frame() { if (document.visibilityState === 'visible') tick(); requestAnimationFrame(frame); }
+let shown = 0;
+function frame(now) { if (document.visibilityState === 'visible') { tick(); if (shown) WORLD.pace(now - shown); shown = now; } else shown = 0; requestAnimationFrame(frame); }
 function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
 
 // ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
 window.game = {
   get scene() { return scene; }, get state() { return { ...state, zone: view ? view.zone : 0, chances: view ? view.chances : 0, x: view ? mine().x : 0, y: view ? mine().y : 0 }; },
   press(code) { hit.add(code); }, hold(code, on) { on ? down.add(code) : down.delete(code); }, get events() { return events; },
-  get view() { return view; }, get match() { return G; }, get me() { return me; }, get buttons() { return buttons.map(b => ({ id: b.id, on: !!b.fn, x: (b.x + b.w / 2) * scale, y: (b.y + b.h / 2) * scale + canvas.offsetTop })); }, get journal() { return JOURNAL; },
+  get view() { return view; }, get gpu() { return WORLD.info; }, get match() { return G; }, get me() { return me; }, get buttons() { return buttons.map(b => ({ id: b.id, on: !!b.fn, x: (b.x + b.w / 2) * scale, y: (b.y + b.h / 2) * scale + canvas.offsetTop })); }, get journal() { return JOURNAL; },
   point(x, y) { const [a, b] = toScreen(x, y); return { x: a * scale + canvas.getBoundingClientRect().left, y: b * scale + canvas.getBoundingClientRect().top }; },
   step(n = 1, draw = true) { for (let i = 0; i < n; i++) step(); if (draw) drawFrame(); },
 };
-fit(); reset(); scene = params.get('scene') || (invited ? 'friends' : 'title'); if (scene === 'play') soloStart(); last = clock.now();
+reset(); fit(); scene = params.get('scene') || (invited ? 'friends' : 'title'); if (scene === 'play') soloStart(); last = clock.now();
 if (params.get('manual') === '1') drawFrame(); else { requestAnimationFrame(frame); setInterval(timer, 50); }
