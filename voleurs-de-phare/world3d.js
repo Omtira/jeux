@@ -276,16 +276,22 @@
     lv = CHEAP ? 2 : level; gl.info.autoReset = false; gl.setClearColor(0x05080e, 1); gl.shadowMap.enabled = true; gl.shadowMap.type = T.PCFShadowMap; gl.toneMapping = T.ACESFilmicToneMapping; cam = new T.PerspectiveCamera(38, 1, 1, 240); scene = new T.Scene(); scene.fog = new T.FogExp2(0x0e161f, 0.006); ok = true; load(); return true;
   }
   const script = src => new Promise((yes, no) => { const s = document.createElement('script'); s.onload = yes; s.onerror = () => no(Error('fichier ' + src)); s.src = src; document.head.append(s); });
-  async function pack(src) { // lit le fichier morceau par morceau pour savoir où on en est ; sa première ligne donne sa taille, car le serveur le compresse
-    let r; try { r = await fetch(src); } catch (e) { return script(src); } // ouvert depuis le disque, fetch est refusé
+  async function pack(src, quiet) { // lit le fichier morceau par morceau pour savoir où on en est ; sa première ligne donne sa taille, car le serveur le compresse
+    let r; try { r = await fetch(src, quiet ? { priority: 'low' } : {}); } catch (e) { return script(src); } // ouvert depuis le disque, fetch est refusé
     if (!r.ok) throw Error('fichier ' + src); if (!r.body || !r.body.getReader) return script(src);
-    const read = r.body.getReader(), got = []; let n = 0, total = 0; for (;;) { const { done, value } = await read.read(); if (done) break; got.push(value); n += value.length; if (!total) total = +(new TextDecoder().decode(got[0].subarray(0, 40)).match(/\d+/) || [0])[0]; if (total) part = Math.min(1, n / total) * 0.9; }
+    const read = r.body.getReader(), got = []; let n = 0, total = 0; for (;;) { const { done, value } = await read.read(); if (done) break; got.push(value); n += value.length; if (!total) total = +(new TextDecoder().decode(got[0].subarray(0, 40)).match(/\d+/) || [0])[0]; if (total && !quiet) part = Math.min(1, n / total) * 0.9; }
     const u = URL.createObjectURL(new Blob(got, { type: 'text/javascript;charset=utf-8' })); try { await script(u); } finally { URL.revokeObjectURL(u); }
   }
   const step = v => { if (part !== null) part = v; return new Promise(r => setTimeout(r)); }; // laisse la barre se dessiner
+  let sharp = 0; // combien d'images fines sont posées
+  async function sharpen() { // le jeu tourne déjà : les images fines remplacent les réduites, une à la fois pour ne pas le faire sauter
+    const rest = ms => new Promise(r => setTimeout(r, ms));
+    for (let go = 0; !root.FINE; go++) try { await pack('assets/pack-fine.js?v=3', true); } catch (e) { if (go > 2) return; await rest(8000 * (go + 1)); } // sans elles, on joue avec les réduites
+    for (const k in root.FINE) { const t = texs.get(k), i = new Image(); i.src = root.FINE[k]; delete root.FINE[k]; if (!t) continue; try { await i.decode(); } catch (e) { continue; } t.dispose(); t.image = i; t.needsUpdate = true; sharp++; await rest(80); }
+  }
   async function load() {
     try {
-      if (!root.PACK) await pack('assets/pack.js?v=2'); await step(0.91);
+      if (!root.PACK) await pack('assets/pack.js?v=3'); await step(0.91);
       { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64); for (const [a, b] of [[0, 1], [0.25, 0.38], [0.6, 0.08], [1, 0]]) r.addColorStop(a, `rgba(255,255,255,${b})`); g.fillStyle = r; g.fillRect(0, 0, 128, 128); soft = new T.CanvasTexture(c); }
       U.uGrass.value = upright('leafy_grass_Diffuse', 1);
       mats = { stone: pbr('medieval_blocks_03', {}, {}, true), floor: pbr('cobblestone_floor_08', {}, { floor: 1 }, true), wood: pbr('weathered_planks', { color: 0xd8c4ac }, {}, true), iron: plain(0x5a636e, { metalness: 0.3, roughness: 0.5 }, { glow: 0.12 }), brass: plain(0xc79a4a, { metalness: 0.85, roughness: 0.35 }) };
@@ -297,12 +303,15 @@
       const h = new T.HDRLoader().parse(hdr(root.PACK.sky)), e = new T.DataTexture(h.data, h.width, h.height, T.RGBAFormat, h.type); e.mapping = T.EquirectangularReflectionMapping; e.minFilter = e.magFilter = T.LinearFilter; e.flipY = true; e.needsUpdate = true; const sky = () => { const pm = new T.PMREMGenerator(gl); scene.environment = pm.fromEquirectangular(e).texture; pm.dispose(); }; sky(); scene.background = e;
       gl.domElement.addEventListener('webglcontextrestored', () => { sky(); if (moon) moon.userData.key = ''; build(); }); // un téléphone peut reprendre la carte graphique quand on change d'application
       moon = new T.DirectionalLight(0x9db8ff, 1); moon.castShadow = true; moon.shadow.mapSize.set(2048, 2048); Object.assign(moon.shadow.camera, { left: -20, right: 20, top: 24, bottom: -24, near: 1, far: 70 }); moon.shadow.bias = -0.0008; moon.shadow.normalBias = 0.03; moon.shadow.autoUpdate = false; scene.add(moon, moon.target);
-      island(props3); movers(props3); ground(); await Promise.all(jobs); await step(0.97); const all = Object.keys(FILE).map(k => makeFigure(k)); await Promise.all(jobs); jobs = []; all.forEach(f => scene.add(f.o)); await gl.compileAsync(scene, cam); all.forEach(f => scene.remove(f.o)); // tout est prêt avant la première image
-      ready = true; build();
+      island(props3); movers(props3); ground(); await Promise.all(jobs); await step(0.97); const all = Object.keys(FILE).map(k => makeFigure(k)); await Promise.all(jobs); jobs = []; all.forEach(f => scene.add(f.o)); composer(); gl.setRenderTarget(comp.renderTarget1); const compiled = gl.compileAsync(scene, cam); gl.setRenderTarget(null); await compiled; all.forEach(f => scene.remove(f.o)); // tout est prêt avant la première image
+      ready = true; build(); sharpen();
     } catch (e) { failed = e.message; console.error(e); }
   }
   function build() { // l'image et ses effets, à la finesse voulue
-    const q = LEVEL[lv], [w, h] = sized; ratio = (CHEAP ? 0.5 : Math.min(q.px, root.devicePixelRatio || 1)) * fine; gl.setPixelRatio(ratio); gl.setSize(w, h, false); if (!ready) return; if (comp) { comp.renderTarget1.dispose(); comp.renderTarget2.dispose(); comp.passes.forEach(p => p.dispose && p.dispose()); }
+    const q = LEVEL[lv], [w, h] = sized; ratio = (CHEAP ? 0.5 : Math.min(q.px, root.devicePixelRatio || 1)) * fine; gl.setPixelRatio(ratio); gl.setSize(w, h, false); if (ready) composer();
+  }
+  function composer() { // les effets de lumière ; les matières se préparent pour cette cible, sinon la première image fige le jeu
+    const q = LEVEL[lv], [w, h] = sized; if (comp) { comp.renderTarget1.dispose(); comp.renderTarget2.dispose(); comp.passes.forEach(p => p.dispose && p.dispose()); }
     comp = new T.EffectComposer(gl, new T.WebGLRenderTarget(w * ratio, h * ratio, { type: T.HalfFloatType, samples: q.aa })); comp.setPixelRatio(ratio); comp.setSize(w, h); comp.addPass(new T.RenderPass(scene, cam)); if (q.bloom) comp.addPass(new T.UnrealBloomPass(new T.Vector2(w / 2, h / 2), K('bloom'), 0.5, 1.1)); comp.addPass(new T.OutputPass());
   }
   function size(w, h) { if (!ok) return; sized = [Math.max(1, w), Math.max(1, h)]; build(); }
@@ -365,5 +374,5 @@
     const curve = Uint8Array.from({ length: 256 }, (_, i) => Math.min(255, Math.pow(i / 255, 1 / 2.2) * 255)), out = document.createElement('canvas'); out.width = w; out.height = h; const x = out.getContext('2d'), im = x.createImageData(w, h); for (let y = 0; y < h; y++) for (let i = 0; i < w * 4; i++) { const v = px[(h - 1 - y) * w * 4 + i]; im.data[y * w * 4 + i] = i % 4 === 3 ? v : curve[v]; } x.putImageData(im, 0, 0); pics.set(who, out); return out;
   }
   function figure(c, who, x, y, s, o = {}) { if (o.mask) who = 'masque'; const p = portrait(who); if (!p) return; const h = 126 * s, w = h * p.width / p.height; c.drawImage(p, x - w / 2, y - h * 0.9, w, h); }
-  root.WORLD = { start, size, pace, aim, toScreen, toWorld, render, menu, figure, setLevel, get level() { return lv; }, get ready() { return ready; }, get failed() { return failed; }, get progress() { return part; }, get ok() { return ok; }, get info() { return ready ? { calls: gl.info.render.calls, tris: gl.info.render.triangles, ratio, lv } : null; }, get debug() { return { scene, cam, folk, moon, bits }; } };
+  root.WORLD = { start, size, pace, aim, toScreen, toWorld, render, menu, figure, setLevel, get level() { return lv; }, get ready() { return ready; }, get failed() { return failed; }, get progress() { return part; }, get sharp() { return sharp; }, get ok() { return ok; }, get info() { return ready ? { calls: gl.info.render.calls, tris: gl.info.render.triangles, ratio, lv } : null; }, get debug() { return { scene, cam, folk, moon, bits }; } };
 })(window);
