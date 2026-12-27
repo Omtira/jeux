@@ -68,7 +68,26 @@
   }
 
   // ---- Les fichiers : un paquet d'images et de modèles, chargé pendant que le titre s'affiche --------------------
-  const bytes = k => { const b = atob(root.PACK[k].split(',')[1]), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; };
+  let part = null; // l'avancement du chargement, de 0 à 1 ; null tant qu'on ne sait pas le mesurer
+  function digits(s, n, c, put) { // relit c colonnes de n entiers : chaque signe est l'écart avec le précédent
+    for (let j = 0, p = 0; j < c; j++) for (let i = 0, v = 0; i < n; i++) { const z = s.charCodeAt(p++) - 35; v += z & 1 ? -(z + 1) / 2 : z / 2; put(i, j, v); }
+  }
+  const KIND = { 5120: Int8Array, 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }, WIDE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+  function glb({ j, a }) { // refait un fichier GLB ordinaire, que GLTFLoader sait lire
+    let end = 0; const index = new Set(j.meshes.flatMap(m => m.primitives.map(p => p.indices))), parts = j.accessors.map((acc, i) => {
+      const c = WIDE[acc.type], K = KIND[acc.componentType], size = K.BYTES_PER_ELEMENT, step = index.has(i) ? c : Math.ceil(c * size / 4) * 4 / size, out = new K(acc.count * step), s = a[i];
+      if (Array.isArray(s)) out.set(s); else if (typeof s === 'string') digits(s, acc.count, c, (n, k, v) => { out[n * step + k] = v; }); else digits(s.s, acc.count, c, (n, k, v) => { out[n * step + k] = s.o[k] + v * s.k; });
+      const at = end; end = Math.ceil((end + out.byteLength) / 4) * 4; return { out, at, stride: index.has(i) || c === 16 ? 0 : step * size };
+    });
+    const json = { ...j, buffers: [{ byteLength: end }], bufferViews: parts.map(p => ({ buffer: 0, byteOffset: p.at, byteLength: p.out.byteLength, ...(p.stride ? { byteStride: p.stride } : {}) })), accessors: j.accessors.map((acc, i) => ({ ...acc, bufferView: i })) };
+    let head = new TextEncoder().encode(JSON.stringify(json)); const pad = Math.ceil(head.length / 4) * 4, u = new Uint8Array(28 + pad + end), d = new DataView(u.buffer); u.fill(32, 20, 20 + pad); u.set(head, 20);
+    [0x46546c67, 2, u.length, pad, 0x4e4f534a].forEach((v, i) => d.setUint32(i * 4, v, true)); d.setUint32(20 + pad, end, true); d.setUint32(24 + pad, 0x004e4942, true); parts.forEach(p => u.set(new Uint8Array(p.out.buffer), 28 + pad + p.at)); return u.buffer;
+  }
+  function hdr({ w, h, s }) { const top = new TextEncoder().encode(`#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${h} +X ${w}\n`), u = new Uint8Array(top.length + w * h * 4); u.set(top); digits(s, w * h, 4, (i, k, v) => { u[top.length + i * 4 + k] = v; }); return u.buffer; }
+  function track([bone, p, t, s, even]) { // une piste : des positions (p) ou des rotations (q)
+    const n = even ? t[2] : t.length, c = p === 'p' ? 3 : 4, v = new Float32Array(n * c), time = even ? Array.from({ length: n }, (_, i) => n > 1 ? t[0] + (t[1] - t[0]) * i / (n - 1) : t[0]) : t; digits(s, n, c, (i, k, x) => { v[i * c + k] = x * (c === 3 ? 0.02 : 0.0005); });
+    if (c === 3) return new T.VectorKeyframeTrack(bone + '.position', time, v); for (let i = 0; i < n; i++) { const o = i * 4, l = Math.hypot(v[o], v[o + 1], v[o + 2], v[o + 3]); for (let k = 0; k < 4; k++) v[o + k] /= l; } return new T.QuaternionKeyframeTrack(bone + '.quaternion', time, v);
+  }
   let jobs = []; const texs = new Map();
   function tex(k, color) { // une seule fois par image
     if (texs.has(k)) return texs.get(k); const t = new T.Texture(), i = new Image(); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = Math.min(4, gl.capabilities.getMaxAnisotropy()); if (color) t.colorSpace = T.SRGBColorSpace; t.flipY = false;
@@ -76,7 +95,7 @@
   }
   const upright = (k, color) => { const t = tex(k, color); t.flipY = true; return t; };
   function pbr(n, o = {}, how = {}, up = false) { const g = up ? upright : tex, arm = root.PACK[n + '_arm'] && g(n + '_arm'), nor = root.PACK[n + '_nor_gl'] && g(n + '_nor_gl'); return patch(new T.MeshStandardMaterial({ map: g(n + '_Diffuse', 1), ...(nor ? { normalMap: nor } : {}), ...(arm ? { aoMap: arm, roughnessMap: arm, metalnessMap: arm, metalness: 1, roughness: 1 } : { roughness: 0.88 }), ...o }), how); }
-  const model = async k => (await new T.GLTFLoader().parseAsync(bytes(k), '')).scene, plain = (c, o = {}, how) => patch(new T.MeshStandardMaterial({ color: c, roughness: 0.6, ...o }), how);
+  const model = async k => (await new T.GLTFLoader().parseAsync(glb(root.PACK[k]), '')).scene, plain = (c, o = {}, how) => patch(new T.MeshStandardMaterial({ color: c, roughness: 0.6, ...o }), how);
   const shine = (c, k) => new T.MeshBasicMaterial({ color: new T.Color(c).multiplyScalar(k) });
 
   // ---- Assembler des formes, avec les matières à l'échelle du monde -----------------------------------------------
@@ -257,21 +276,28 @@
     lv = CHEAP ? 2 : level; gl.info.autoReset = false; gl.setClearColor(0x05080e, 1); gl.shadowMap.enabled = true; gl.shadowMap.type = T.PCFShadowMap; gl.toneMapping = T.ACESFilmicToneMapping; cam = new T.PerspectiveCamera(38, 1, 1, 240); scene = new T.Scene(); scene.fog = new T.FogExp2(0x0e161f, 0.006); ok = true; load(); return true;
   }
   const script = src => new Promise((yes, no) => { const s = document.createElement('script'); s.onload = yes; s.onerror = () => no(Error('fichier ' + src)); s.src = src; document.head.append(s); });
+  async function pack(src) { // lit le fichier morceau par morceau pour savoir où on en est ; sa première ligne donne sa taille, car le serveur le compresse
+    let r; try { r = await fetch(src); } catch (e) { return script(src); } // ouvert depuis le disque, fetch est refusé
+    if (!r.ok) throw Error('fichier ' + src); if (!r.body || !r.body.getReader) return script(src);
+    const read = r.body.getReader(), got = []; let n = 0, total = 0; for (;;) { const { done, value } = await read.read(); if (done) break; got.push(value); n += value.length; if (!total) total = +(new TextDecoder().decode(got[0].subarray(0, 40)).match(/\d+/) || [0])[0]; if (total) part = Math.min(1, n / total) * 0.9; }
+    const u = URL.createObjectURL(new Blob(got, { type: 'text/javascript;charset=utf-8' })); try { await script(u); } finally { URL.revokeObjectURL(u); }
+  }
+  const step = v => { if (part !== null) part = v; return new Promise(r => setTimeout(r)); }; // laisse la barre se dessiner
   async function load() {
     try {
-      if (!root.PACK) await script('assets/pack.js');
+      if (!root.PACK) await pack('assets/pack.js?v=2'); await step(0.91);
       { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64); for (const [a, b] of [[0, 1], [0.25, 0.38], [0.6, 0.08], [1, 0]]) r.addColorStop(a, `rgba(255,255,255,${b})`); g.fillStyle = r; g.fillRect(0, 0, 128, 128); soft = new T.CanvasTexture(c); }
       U.uGrass.value = upright('leafy_grass_Diffuse', 1);
       mats = { stone: pbr('medieval_blocks_03', {}, {}, true), floor: pbr('cobblestone_floor_08', {}, { floor: 1 }, true), wood: pbr('weathered_planks', { color: 0xd8c4ac }, {}, true), iron: plain(0x5a636e, { metalness: 0.3, roughness: 0.5 }, { glow: 0.12 }), brass: plain(0xc79a4a, { metalness: 0.85, roughness: 0.35 }) };
-      const people = [...new Set(Object.values(FILE))], things = ['wooden_crate_02', 'wine_barrel_01', 'wooden_lantern_01', 'street_lamp_01', 'rock_moss_set_01'], got = await Promise.all([...people, ...things].map(model)); people.forEach((k, i) => { proto[k] = got[i]; });
+      const people = [...new Set(Object.values(FILE))], things = ['wooden_crate_02', 'wine_barrel_01', 'wooden_lantern_01', 'street_lamp_01', 'rock_moss_set_01'], got = await Promise.all([...people, ...things].map(model)); await step(0.94); people.forEach((k, i) => { proto[k] = got[i]; });
       const geo = {}; got.slice(people.length).forEach((s, i) => { geo[things[i]] = {}; s.traverse(m => { if (m.isMesh) { m.geometry.computeBoundingBox(); geo[things[i]][m.name] = m.geometry; } }); });
       const rocks = Object.values(geo.rock_moss_set_01); rocks.forEach(g => { g.center(); g.computeBoundingBox(); g.translate(0, -g.boundingBox.min.y, 0); });
       props3 = { crate: geo.wooden_crate_02.wooden_crate_02, crateM: pbr('wooden_crate_02'), barrel: geo.wine_barrel_01.wine_barrel_01, barrelM: pbr('wine_barrel_01'), lantern: geo.wooden_lantern_01.wooden_lantern_01, lanternM: pbr('wooden_lantern_01'), flame: new T.CylinderGeometry(0.045, 0.05, 0.13, 10).translate(0, 0.16, 0), flameM: shine(0xffa552, 7), lamp: geo.street_lamp_01.street_lamp_01, bulb: geo.street_lamp_01.street_lamp_01_bulb, lampM: pbr('street_lamp_01'), shrub: leaves(), shrubM: patch(new T.MeshStandardMaterial({ map: tex('shrub_03_Diffuse', 1), color: 0x9fb878, side: T.DoubleSide, roughness: 0.9 }), { sway: 1 }), rocks, rockM: pbr('rock_moss_set_01') };
-      const clips = JSON.parse(new TextDecoder().decode(bytes('moves'))); for (const k in clips) CLIP[k] = new T.AnimationClip(k, clips[k].d, clips[k].t.map(([b, p, t, v]) => p === 'p' ? new T.VectorKeyframeTrack(b + '.position', t, v) : new T.QuaternionKeyframeTrack(b + '.quaternion', t, v)));
-      const h = new T.HDRLoader().parse(bytes('sky')), e = new T.DataTexture(h.data, h.width, h.height, T.RGBAFormat, h.type); e.mapping = T.EquirectangularReflectionMapping; e.minFilter = e.magFilter = T.LinearFilter; e.flipY = true; e.needsUpdate = true; const sky = () => { const pm = new T.PMREMGenerator(gl); scene.environment = pm.fromEquirectangular(e).texture; pm.dispose(); }; sky(); scene.background = e;
+      const clips = root.PACK.moves; for (const k in clips) CLIP[k] = new T.AnimationClip(k, clips[k].d, clips[k].t.map(track));
+      const h = new T.HDRLoader().parse(hdr(root.PACK.sky)), e = new T.DataTexture(h.data, h.width, h.height, T.RGBAFormat, h.type); e.mapping = T.EquirectangularReflectionMapping; e.minFilter = e.magFilter = T.LinearFilter; e.flipY = true; e.needsUpdate = true; const sky = () => { const pm = new T.PMREMGenerator(gl); scene.environment = pm.fromEquirectangular(e).texture; pm.dispose(); }; sky(); scene.background = e;
       gl.domElement.addEventListener('webglcontextrestored', () => { sky(); if (moon) moon.userData.key = ''; build(); }); // un téléphone peut reprendre la carte graphique quand on change d'application
       moon = new T.DirectionalLight(0x9db8ff, 1); moon.castShadow = true; moon.shadow.mapSize.set(2048, 2048); Object.assign(moon.shadow.camera, { left: -20, right: 20, top: 24, bottom: -24, near: 1, far: 70 }); moon.shadow.bias = -0.0008; moon.shadow.normalBias = 0.03; moon.shadow.autoUpdate = false; scene.add(moon, moon.target);
-      island(props3); movers(props3); ground(); await Promise.all(jobs); const all = Object.keys(FILE).map(k => makeFigure(k)); await Promise.all(jobs); jobs = []; all.forEach(f => scene.add(f.o)); await gl.compileAsync(scene, cam); all.forEach(f => scene.remove(f.o)); // tout est prêt avant la première image
+      island(props3); movers(props3); ground(); await Promise.all(jobs); await step(0.97); const all = Object.keys(FILE).map(k => makeFigure(k)); await Promise.all(jobs); jobs = []; all.forEach(f => scene.add(f.o)); await gl.compileAsync(scene, cam); all.forEach(f => scene.remove(f.o)); // tout est prêt avant la première image
       ready = true; build();
     } catch (e) { failed = e.message; console.error(e); }
   }
@@ -339,5 +365,5 @@
     const curve = Uint8Array.from({ length: 256 }, (_, i) => Math.min(255, Math.pow(i / 255, 1 / 2.2) * 255)), out = document.createElement('canvas'); out.width = w; out.height = h; const x = out.getContext('2d'), im = x.createImageData(w, h); for (let y = 0; y < h; y++) for (let i = 0; i < w * 4; i++) { const v = px[(h - 1 - y) * w * 4 + i]; im.data[y * w * 4 + i] = i % 4 === 3 ? v : curve[v]; } x.putImageData(im, 0, 0); pics.set(who, out); return out;
   }
   function figure(c, who, x, y, s, o = {}) { if (o.mask) who = 'masque'; const p = portrait(who); if (!p) return; const h = 126 * s, w = h * p.width / p.height; c.drawImage(p, x - w / 2, y - h * 0.9, w, h); }
-  root.WORLD = { start, size, pace, aim, toScreen, toWorld, render, menu, figure, setLevel, get level() { return lv; }, get ready() { return ready; }, get failed() { return failed; }, get ok() { return ok; }, get info() { return ready ? { calls: gl.info.render.calls, tris: gl.info.render.triangles, ratio, lv } : null; }, get debug() { return { scene, cam, folk, moon, bits }; } };
+  root.WORLD = { start, size, pace, aim, toScreen, toWorld, render, menu, figure, setLevel, get level() { return lv; }, get ready() { return ready; }, get failed() { return failed; }, get progress() { return part; }, get ok() { return ok; }, get info() { return ready ? { calls: gl.info.render.calls, tris: gl.info.render.triangles, ratio, lv } : null; }, get debug() { return { scene, cam, folk, moon, bits }; } };
 })(window);

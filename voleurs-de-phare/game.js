@@ -219,8 +219,11 @@ const toWorld = (x, y) => WORLD.toWorld(x, y), toScreen = (x, y, h) => WORLD.toS
 function blindAt(v, x, y) { const c = SIM.tile(x, y); if (c === 'G') return !v.open[0]; if (c === 'D') return !v.open[1]; if (c === 'S') return !v.open[x < 9 ? 3 : 4]; return c === '#' || c === 'T' || c === 'c'; }
 const FX = { pas: ['run_noise', '#b9d3dc', 0.05], siffle: ['whistle', '#b69cff', 0.12], phare: [2.4, '#ff5a48', 0.14], alerte: [2.4, '#ff5a48', 0.14], assomme: [1.2, '#ff9d4a', 0.16], libre: [1.6, '#7fe3a0', 0.12], ouvre: [1.6, '#7fe3a0', 0.12], herse: [1.6, '#7fe3a0', 0.12], lampe: [1.4, '#ffc35a', 0.1], masque: [1.4, '#ffc35a', 0.1] };
 const paintOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+function loadBar(x, y, size) { // le chargement, avec sa barre dès qu'on sait le mesurer
+  const v = WORLD.progress, w = Math.min(420, W - 120); text(T.loading + (v === null ? '' : ' ' + Math.floor(v * 100) + ' %'), x, y, size, C.cream); if (v === null) return; ctx.fillStyle = '#1d3f63'; ctx.fillRect(x - w / 2 - 3, y + size * 0.7, w + 6, 16); ctx.fillStyle = C.amber; ctx.fillRect(x - w / 2, y + size * 0.7 + 3, w * v, 10);
+}
 function waiting() { // l'île se charge encore
-  if (!has3d || WORLD.ready) return false; text(WORLD.failed ? T.loadFailed : T.loading, W / 2, H - 34, 28, WORLD.failed ? C.amber : C.soft); return true;
+  if (!has3d || WORLD.ready) return false; if (WORLD.failed) text(T.loadFailed, W / 2, H - 34, 28, C.amber); else loadBar(H > W ? W / 2 : W * 0.72, H - 96, 28); return true;
 }
 function drawWorld() {
   const v = view, p = mine(), rings = []; ctx.clearRect(0, 0, W, H); if (!has3d) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); para(T.no3d, W / 2, H / 2, 32, C.cream, W - 120); return; }
@@ -362,7 +365,7 @@ const scenes = {
   },
   play: {
     update(dt) { if (G && !online && has3d && !WORLD.ready && !WORLD.failed && !MANUAL) return; if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; if (G) held = true; return; } state.t += dt; advance(dt); if (view && scene === 'play') { keys(dt); watch(dt); if (les) guideStep(); } },
-    draw() { if (!view) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); text(T.joining, W / 2, H / 2, 34); return; } drawWorld(); hud(); if (has3d && !WORLD.ready) { ctx.fillStyle = 'rgba(5,14,28,.9)'; ctx.fillRect(0, 108, W, H); para(WORLD.failed ? T.loadFailed : T.loading, W / 2, H / 2, 34, C.cream, W - 100); } },
+    draw() { if (!view) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); text(T.joining, W / 2, H / 2, 34); return; } drawWorld(); hud(); if (has3d && !WORLD.ready) { ctx.fillStyle = 'rgba(5,14,28,.9)'; ctx.fillRect(0, 108, W, H); if (WORLD.failed) para(T.loadFailed, W / 2, H / 2, 34, C.cream, W - 100); else loadBar(W / 2, H / 2, 34); } },
   },
   pause: {
     update(dt) { if (!G) { state.t += dt; advance(dt); if (view) watch(dt); } if (scene === 'pause' && (pressed('KeyP') || pressed('Escape'))) unpause(); },

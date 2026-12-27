@@ -34,7 +34,7 @@
   tool: "esbuild 0.28.2, one plain script for play from a file"
   date: 2026-12-26
   ships: true
-- path: assets/pack.js      # un seul fichier : tout ce qui suit, réduit (textures 512 à 1024 px, triangles allégés)
+- path: assets/pack.js      # un seul fichier : tout ce qui suit, réduit (textures 512 à 1024 px en WebP, ciel 256 px, triangles allégés, nombres codés en écarts et relus par world3d.js)
   origin: licensed
   source: {vendor: "Poly Haven, Microsoft", product: "voir contents", url: "https://polyhaven.com, https://github.com/microsoft/Microsoft-Rocketbox"}
   licence: {id: "CC0-1.0 AND MIT"}
