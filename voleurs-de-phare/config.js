@@ -11,6 +11,8 @@
   run:          { value: 4.3,  min: 2,   max: 8,   step: 0.1 },  // course, cases/s
   carry:        { value: 0.8,  min: 0.4, max: 1,   step: 0.05 }, // vitesse avec la lentille
   steer_hold:   { value: 0.6,  min: 0.3, max: 2,   step: 0.1 },  // flèches : sans nouvelle du téléphone, il s'arrête après, s
+  lesson_hide:  { value: 1.2,  min: 0.2, max: 5,   step: 0.1 },  // mission guidée : rester caché quand le garde passe, s
+  lesson_shade: { value: 0.3,  min: 0.1, max: 2,   step: 0.1 },  // et à l'ombre quand le faisceau passe, s
   stick_dead:   { value: 0.25, min: 0.05, max: 0.6, step: 0.05 }, // joystick : on ne marche pas tant qu'il est poussé moins que ça
   stick_snap:   { value: 9,    min: 0,   max: 20,  step: 1 },    // joystick : à moins de tant de degrés, on va tout droit
   run_noise:    { value: 3.6,  min: 0,   max: 10,  step: 0.2 },  // un garde entend courir à cette distance

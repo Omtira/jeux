@@ -32,6 +32,18 @@ window.T_ = {
   won: 'La lentille est à vous !', lostDawn: "L'aube vous a surpris", lostCage: "Toute l'équipe est sous clé", lostHint: { chances: 'Restez séparés : un seul joueur libre peut sauver les autres.', aube: 'Le jour se lève après 12 minutes.' },
   stars: ['Personne laissé derrière', 'Aucune chance perdue', 'Les 3 caisses'], time: 'Temps', again: 'Revanche', againGuest: 'On remet ça', againSent: "L'hôte est prévenu", backRoom: 'Changer de personnages', wants: n => n > 1 ? `${n} amis veulent leur revanche` : '1 ami veut sa revanche',
   did: { serrures: n => `${n} passage${n > 1 ? 's' : ''} ouvert${n > 1 ? 's' : ''}`, gardes: n => `${n} garde${n > 1 ? 's' : ''} assommé${n > 1 ? 's' : ''}`, leurres: n => `talent utilisé ${n} fois`, caches: n => `${n} objet${n > 1 ? 's' : ''} trouvé${n > 1 ? 's' : ''}`, sauves: n => `${n} ami${n > 1 ? 's' : ''} délivré${n > 1 ? 's' : ''}`, pris: n => `pris ${n} fois`, rien: 'est resté dans l’ombre' },
+  guide: 'Mission guidée', guideAgain: 'Refaire la mission', guideEnd: 'Tu connais les bases', guideNext: 'Le vrai coup : trouvez deux clés dans la cour, entrez dans le phare, volez la lentille et ramenez-la au bateau. À plusieurs, parlez-vous : un ami attire le garde, un autre passe.',
+  lesson: { // le titre en haut, puis ce qu'il faut faire
+    walk: ['Marche', 'Va jusqu’au cercle, en poussant le joystick.'], walkKeys: ['Marche', 'Va jusqu’au cercle, avec les flèches ou en cliquant au sol.'],
+    hide: ['Cache-toi', 'Un garde arrive. Entre dans le buisson et attends qu’il passe.'],
+    pass: ['Passe derrière lui', 'De dos, il ne te voit pas. Quand il s’éloigne, va jusqu’au cercle.'],
+    friend: ['Délivre Bosco', 'Ton ami est en cage. Va le voir et touche Délivrer.'],
+    lamp: ['Éteins la lampe', 'Sous une lampe, on te repère plus vite. Approche et touche Éteindre, le talent de Mèche.'],
+    gate: ['Ouvre le portail', 'Approche du portail et touche Ouvrir.'],
+    shade: ['Le phare', 'Son faisceau vous trahit. Mets-toi derrière la caisse et attends qu’il passe.'],
+    caught: 'Attrapé ! On reprend juste avant.', lit: 'Le faisceau t’a vu. Dans une vraie partie, les gardes accourent.',
+    hideDone: 'Il ne t’a pas vu.', friendDone: 'Bosco te suit.', shadeDone: 'Le faisceau est passé sans te voir.',
+  },
   help: [
     ['Avancer', 'Joystick, flèches du clavier ou doigt au sol pour marcher. Près d’un objet, touche son bouton. Glisse le doigt pour regarder plus loin.'],
     ['Se cacher', 'La zone claire devant un garde est ce qu’il voit. Les murs, les caisses et les buissons cachent.'],

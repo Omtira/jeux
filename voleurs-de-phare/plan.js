@@ -92,6 +92,7 @@
       { kind: 'douanier', path: [[9, 27], [9, 39]], alert: true },
       { kind: 'chien', path: [[4, 53], [13, 53]], alert: true },
       { kind: 'douanier', path: [[2, 48], [2, 42], [15, 42], [15, 48]], alert: true, min: 3 },
+      { kind: 'douanier', path: [[13, 53], [4, 53]], lesson: true }, // celui de la mission guidée, toujours en dernier : les numéros des autres ne bougent pas
     ],
   };
 })(typeof window === 'undefined' ? globalThis : window);

@@ -56,7 +56,7 @@
       players: o.players.map((p, i) => ({ seat: i, name: p.name, role: p.role, x: START[0][0] + 0.5 + [0, 1, -0.6, 1.6][i], y: START[0][1] + 0.5 + (i > 1 ? -1 : 0), a: -Math.PI / 2, path: [], run: false, moving: false, caged: -1, act: -1, mask: 0, cool: 0, hidden: false, glare: 0, glareWait: 0, spot: 0, step: 0, away: false, stats: { serrures: 0, gardes: 0, leurres: 0, caches: 0, sauves: 0, pris: 0 } })),
       guards: [], events: [], eid: 0, lostOne: false,
     };
-    PLAN.guards.forEach((g, i) => { if (!g.alert && (g.min || 1) <= count) S.guards.push(newGuard(g, i)); });
+    PLAN.guards.forEach((g, i) => { if (!g.alert && !g.lesson === !o.lesson && (g.min || 1) <= count) S.guards.push(newGuard(g, i)); });
 
     function newGuard(g, i) {
       const [x, y] = g.path[0];
@@ -258,6 +258,7 @@
 
     // ---- Attrapé, délivré, une chance de moins ------------------------------------------------
     function capture(p) {
+      if (o.lesson) { say('pris', p.x, p.y, p.seat); [p.x, p.y] = S.back; Object.assign(p, { path: [], dir: null, act: -1, run: false, spot: 0, safe: 2.5 }); S.guards = S.guards.map(g => newGuard(g.g, g.n)); return; } // mission guidée : on reprend juste avant
       if (S.lens.by === p.seat) Object.assign(S.lens, { by: -1, st: 2, x: p.x, y: p.y, ban: -1, banT: 0 });
       say('pris', p.x, p.y, p.seat);
       const cage = p.y > PLAN.zoneTop[0] ? 0 : p.y > PLAN.zoneTop[1] ? 1 : 2;
@@ -286,7 +287,7 @@
       S.tick++; S.t += STEP;
       while (S.events.length && S.t - S.events[0].t > 1.6) S.events.shift();
       if (S.wait > 0) { if ((S.wait -= STEP) <= 0) regroup(); return; }
-      if (S.t >= tune.dawn) { finish('perdu', 'aube'); return; }
+      if (S.t >= tune.dawn && !o.lesson) { finish('perdu', 'aube'); return; }
       S.lamps.forEach((v, i) => { if (v > 0) S.lamps[i] = Math.max(0, v - STEP); });
       if (S.lens.banT > 0) S.lens.banT -= STEP;
       for (const p of S.players) playerStep(p);

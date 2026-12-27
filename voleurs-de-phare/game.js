@@ -125,14 +125,20 @@ let invited = NET.cleanCode(params.get('salon')); if (!NET.isCode(invited)) invi
 
 // ---- La partie vue d'ici ----------------------------------------------------------------------
 let scene, state, G = null, me = 0, cast = [], online = false, view = null, buf = [], off = null, jit = 0, late = 0.14, held = false;
+let les = null; // la mission guidée en cours
 let aim = '', mark = null, runOn = false, lastEvent = 0, fx = [], tips = {}, tip = null, note = '', noteT = 0, endT = 0, prev = null, stride = {}, asked = false;
 function reset() { state = { t: 0, score: 0, gained: '' }; }
 function begin(players, seat, seed) { // seed null : la partie se calcule chez l'hôte
-  online = !!ROOM.now; cast = players; me = seat; G = seed === null ? null : SIM.create({ seed, players, tune }); reset();
+  les = null; online = !!ROOM.now; cast = players; me = seat; G = seed === null ? null : SIM.create({ seed, players, tune }); reset();
   view = G ? SIM.unpack(G.pack()) : null; buf = []; off = null; jit = 0; aim = ''; mark = null; runOn = false; lastEvent = 0; fx = []; tips = {}; tip = null; endT = 0; prev = null; stride = {}; asked = false; held = false; note = '';
   cam.free = false; cam.x = 9; cam.y = 58; if (JOURNAL) JOURNAL.clear(); scene = 'play';
 }
 function soloStart() { const seed = Number(params.get('seed')) || CONFIG.seed + saved.games; saved.games++; keep(); begin([{ name: saved.name || T.roles[saved.role].name, role: saved.role }], 0, seed); }
+function guideStart() { // la mission guidée : les vraies règles, un garde, un ami en cage
+  const who = LESSON.CAST.map((c, i) => ({ role: c.role, name: (!i && saved.name) || T.roles[c.role].name })); ROOM.shut(); begin(who, 0, 1); les = LESSON.create(who, tune); G = les.G; view = SIM.unpack(G.pack());
+}
+function guideStep() { const k = LESSON.step(les, tune); if (k) { sound('cle'); if (T.lesson[k + 'Done']) say(T.lesson[k + 'Done']); else note = ''; } if (les.end > 2.6) { les = null; G = null; view = null; reset(); scene = 'guided'; } }
+const lesson = () => les && LESSON.STEPS[les.i];
 function journal(s) { if (JOURNAL) { JOURNAL.set(s.n, JSON.stringify(s)); if (JOURNAL.size > 4000) JOURNAL.delete(JOURNAL.keys().next().value); } }
 function arrive(s) { // un état de l'hôte ; un état plus vieux que le dernier ne sert plus
   const last = buf[buf.length - 1]; if (last && s.n < last.n) return; journal(s);
@@ -190,7 +196,7 @@ function nearThing(p) { let b = null, bd = 3; if (p.caged < 0) for (const th of 
 // ---- Une fois par pas : ce qui s'anime ---------------------------------------------------------
 function watch(dt) {
   const v = view; if (!v) return;
-  for (const e of v.events) if (e.i > lastEvent) { lastEvent = e.i; events.push({ step: Math.round(state.t * 60), name: e.k }); fx.push({ ...e, t: 0 }); const p = mine(); if (e.k !== 'pas' || SIM.dist(p.x, p.y, e.x, e.y) < 9) sound(e.k); if (e.k === 'noir') say(T.dark); if (e.k === 'gagne' || e.k === 'perdu') state.gained = e.k; }
+  for (const e of v.events) if (e.i > lastEvent) { lastEvent = e.i; events.push({ step: Math.round(state.t * 60), name: e.k }); fx.push({ ...e, t: 0 }); const p = mine(); if (e.k !== 'pas' || SIM.dist(p.x, p.y, e.x, e.y) < 9) sound(e.k); if (e.k === 'noir') say(T.dark); if (les && e.s === 0 && e.k === 'pris') { say(T.lesson.caught); runOn = false; } if (les && e.s === 0 && e.k === 'phare') say(T.lesson.lit); if (e.k === 'gagne' || e.k === 'perdu') state.gained = e.k; }
   if (events.length > 400) events.splice(0, 200);
   fx = fx.filter(f => (f.t += dt) < (f.k === 'signal' ? 4 : 1.3)); if (mark && (mark.t += dt) > 0.7) mark = null; if (noteT > 0 && (noteT -= dt) <= 0) note = '';
   v.players.forEach((p, i) => { stride[i] = (stride[i] || 0) + (p.moving ? dt * (p.run ? 15 : 10) : 0); }); v.guards.forEach(g => { const q = prev && prev.get(g.n), m = q ? Math.hypot(g.x - q.x, g.y - q.y) : 0; const w = stride['g' + g.n] || { a: 0, on: 0 }; w.a += m * 5; w.on = m > 0.002 ? 0.15 : Math.max(0, w.on - dt); stride['g' + g.n] = w; });
@@ -200,6 +206,7 @@ function watch(dt) {
   coach(p, v); state.score = v.zone; if (v.phase !== 'play' && (endT += dt) > 1.6) { scene = 'results'; state.gained = v.phase; }
 }
 function coach(p, v) { // les conseils, un à la fois, au moment où ils servent
+  if (les) return;
   if (tip && (tip.t += STEP) > 6) tip = null; const near = (k, d) => v.guards.some(g => g.kind === k && SIM.dist(p.x, p.y, g.x, g.y) < d);
   if (tip && tip.k === 'move' && tips.moved && tip.t > 1) tip = null; if (tip) return;
   const give = (k, on) => { if (!tip && on && !tips['_' + k]) { tips['_' + k] = true; tip = { k, t: 0 }; } };
@@ -218,6 +225,7 @@ function waiting() { // l'île se charge encore
 function drawWorld() {
   const v = view, p = mine(), rings = []; ctx.clearRect(0, 0, W, H); if (!has3d) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); para(T.no3d, W / 2, H / 2, 32, C.cream, W - 120); return; }
   for (const f of fx) { if (FX[f.k]) { const [r, col, w] = FX[f.k], k = f.t / 1.3; rings.push([f.x, f.y, (typeof r === 'string' ? tune[r] : r) * Math.min(1, k * 1.8), paintOf(col), Math.max(0, 1 - k), w]); } if (f.k === 'signal') rings.push([f.x, f.y, 0.55, paintOf(HERO[cast[f.s] ? cast[f.s].role : 'meche']), 1, 0.1]); }
+  const step = lesson(); if (step && step.thing === undefined) rings.push([...step.at, 0.75 + (calm ? 0 : Math.sin(state.t * 4) * 0.1), paintOf(C.amber), 1, 0.14]);
   WORLD.aim(cam, W, H, tune); WORLD.render({ v, cast, me, t: state.t, calm, tune, stride, mark, aimSkill: aim === 'skill' ? [p.x, p.y, tune.whistle_far] : null, fx: rings, blind: blindAt, at: cam });
   for (const g of v.guards) guardMark(g); overWorld(v);
 }
@@ -248,6 +256,7 @@ function slipAt(x, y, w, h, f, e) { slip(x, y, w, h, f, e, 3, 10); }
 // ---- L'habillage de la partie ----------------------------------------------------------------
 const mmss = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function goal(v) { // la phrase d'objectif, et l'endroit qu'une flèche montre
+  if (les) { const s = lesson(); return s ? [T.lesson[s.k][0], ...s.at] : [T.guideEnd]; }
   const L = v.lens, g = T.goal; if (L.st === 1) { if (L.by === me) { const free = v.players.some((p, i) => i !== me && !p.away && p.caged < 0 && SIM.tile(p.x, p.y) !== 'B'); return [SIM.tile(v.players[me].x, v.players[me].y) === 'B' && free ? g.wait : g.bring, 9, 62]; } return [SIM.tile(v.players[L.by].x, v.players[L.by].y) === 'B' ? g.board : g.guard(cast[L.by].name), v.players[L.by].x, v.players[L.by].y]; }
   if (L.st === 2) return [g.pick, L.x, L.y]; if (v.zone === 0) return [g.gate, 9, 41.5]; const n = v.keys.filter(k => k.got).length;
   if (v.zone === 1) return n < 2 ? [g.keys(n)] : [g.door, 9, 18.5]; if (!v.open[2]) return [cast.filter((c, i) => !v.players[i].away).length < 2 ? g.wheelsSolo : g.wheels, v.players[me].x < 9 ? 1.5 : 16.5, 13.5]; return [g.lens, 9, 6];
@@ -260,22 +269,22 @@ function edgeArrow(wx, wy, col, draw) { // montre ce qui est hors de l'écran
 }
 function hud() {
   const v = view, p = mine(), role = cast[me].role, w = T.roles[role], big = tall ? 172 : 128, small = tall ? 140 : 104, carrying = v.lens.st === 1 && v.lens.by === me;
-  slip(12, 12, W - 24, 92, 'rgba(10,25,46,.92)', '#2f5b78', 3); const lives = cast.length < 2 ? tune.chances_solo : tune.chances, lg = Math.min(34, 102 / lives + 2); for (let i = 0; i < lives; i++) ART.prop(ctx, 'chance', 40 + i * lg, 58, lives > 3 ? 0.8 : 1.05, i >= v.chances);
+  slip(12, 12, W - 24, 92, 'rgba(10,25,46,.92)', '#2f5b78', 3); if (les) LESSON.STEPS.forEach((s, i) => { ctx.beginPath(); ctx.arc(34 + i * 19, 58, i === les.i ? 8 : 6, 0, Math.PI * 2); ctx.fillStyle = i < les.i ? C.good : i === les.i ? C.amber : '#33536b'; ctx.fill(); }); const lives = les ? 0 : cast.length < 2 ? tune.chances_solo : tune.chances, lg = Math.min(34, 102 / lives + 2); for (let i = 0; i < lives; i++) ART.prop(ctx, 'chance', 40 + i * lg, 58, lives > 3 ? 0.8 : 1.05, i >= v.chances);
   const [say1, gx, gy] = goal(v), cx = tall ? 336 : W / 2; para(p.caged >= 0 ? T.caged : say1, cx, 58, tall ? 28 : 30, p.caged >= 0 ? C.amber : C.cream, tall ? 330 : 700, 'center', 700);
-  const left = tune.dawn - v.t; text(mmss(left), W - 160, 58, 32, left < 90 ? C.red : C.cream, 'center', 700); zone('menu', W - 104, 8, 100, 100, () => { scene = 'pause'; if (G) held = true; }); ART.prop(ctx, 'menu', W - 56, 58, 1.15);
+  const left = tune.dawn - v.t, now = lesson(); if (!les) text(mmss(left), W - 160, 58, 32, left < 90 ? C.red : C.cream, 'center', 700); zone('menu', W - 104, 8, 100, 100, () => { scene = 'pause'; if (G) held = true; }); ART.prop(ctx, 'menu', W - 56, 58, 1.15);
   let x = 16; const y = 116; v.players.forEach((q, i) => { // l'équipe
     if (i === me) return; const ww = tall ? 222 : 230, col = HERO[cast[i].role]; slip(x, y, ww, 70, 'rgba(10,25,46,.86)', q.caged >= 0 ? C.amber : '#2f5b78', 3, 8); ctx.save(); ctx.beginPath(); ctx.rect(x, y, 60, 68); ctx.clip(); WORLD.figure(ctx, cast[i].role, x + 32, y + 66, 0.72, {}); ctx.restore();
     const st = q.away ? T.left : q.caged >= 0 ? T.inCage : v.lens.st === 1 && v.lens.by === i ? null : ''; fitText(cast[i].name, x + 66, st ? y + 22 : y + 35, 26, ww - (st === null ? 116 : 78), col, 'left', 700); if (st) text(st, x + 66, y + 50, 24, C.amber, 'left'); if (st === null) ART.prop(ctx, 'lentille', x + ww - 28, y + 35, 0.9); x += ww + 11;
   });
-  if (gx !== undefined && p.caged < 0) edgeArrow(gx, gy, C.amber, (a, b) => ART.prop(ctx, v.lens.st ? 'lentille' : 'serrure', a, b, 0.95));
+  if (gx !== undefined && p.caged < 0) edgeArrow(gx, gy, C.amber, (a, b) => ART.prop(ctx, les ? (now && now.k === 'gate' ? 'serrure' : now && now.k === 'friend' ? 'cage' : 'bottes') : v.lens.st ? 'lentille' : 'serrure', a, b, les ? 0.7 : 0.95));
   v.players.forEach((q, i) => { if (i !== me && !q.away) edgeArrow(q.x, q.y, HERO[cast[i].role], (a, b) => { ctx.save(); ctx.beginPath(); ctx.rect(a - 28, b - 28, 56, 56); ctx.clip(); WORLD.figure(ctx, cast[i].role, a, b + 28, 0.66, {}); ctx.restore(); }); });
   const arrows = tall || touched, col = arrows && tall, bw = col ? 230 : big * 1.25, bh = col ? 156 : big, by = H - bh - (tall ? 30 : 16), sx = W - bw - 18, th = nearThing(p);
   padBox = arrows ? { x: tall ? 44 : 30, y: H - (tall ? 336 : 286), s: tall ? 306 : 270 } : null; if (padBox) stick(padBox, p.caged >= 0 || v.wait > 0);
   const sw = col ? 108 : small, sh = col ? 136 : small, sy = col ? by - sh - 14 : H - small - 16, rx = col ? sx : arrows ? sx - 2 * (sw + 14) : 18;
-  if (th) round('act', col ? 362 : arrows ? rx - 134 : sx - 134, by, col ? 100 : 120, bh, ICON[th.k], T.thing[th.k], p.act === th.n, () => { order({ k: 'act', n: th.n }); mark = { x: th.x, y: th.y, t: 0, act: true }; });
+  if (th) round('act', col ? 362 : arrows ? rx - 134 : sx - 134, by, col ? 100 : 120, bh, ICON[th.k], T.thing[th.k], p.act === th.n || (now && now.thing === th.n), () => { order({ k: 'act', n: th.n }); mark = { x: th.x, y: th.y, t: 0, act: true }; });
   round('run', rx, sy, sw, sh, 'bottes', runOn ? T.run : T.walk, runOn, carrying ? null : toggleRun); round('signal', rx + sw + 14, sy, sw, sh, 'signal', T.signal, aim === 'signal', () => { aim = aim === 'signal' ? '' : 'signal'; });
-  const can = p.caged < 0 && (carrying || p.cool <= 0); round('skill', sx, by, bw, bh, carrying ? 'passe' : role, carrying ? T.pass : w.button, aim === 'skill' || (role === 'bosco' && can && !carrying && !!backOf(p)), can ? useSkill : null, !carrying && p.cool > 0 ? p.mask > 0 ? p.mask : p.cool : 0, p.mask > 0);
-  const msg = v.wait > 0 ? '' : aim === 'signal' ? T.aimSignal : aim === 'skill' ? w.aim : note || (tip ? T.tips[tip.k === 'move' && padBox ? 'stick' : tip.k] : ''); msgH = 0; if (msg) { const mw = tall ? W - 60 : 760, n = lines(msg, 29, mw - 50).length, mh = 34 + n * 38, my = (col ? padBox.y : by) - mh - 22; const mx = arrows && !tall ? 330 + mw / 2 : W / 2; msgH = mh; slip(mx - mw / 2, my, mw, mh, 'rgba(246,236,210,.96)', C.amber, 4); para(msg, mx, my + mh / 2, 29, C.ink, mw - 50, 'center', 700); }
+  const can = p.caged < 0 && (carrying || p.cool <= 0); round('skill', sx, by, bw, bh, carrying ? 'passe' : role, carrying ? T.pass : w.button, aim === 'skill' || (now && now.k === 'lamp' && can) || (role === 'bosco' && can && !carrying && !!backOf(p)), can ? useSkill : null, !carrying && p.cool > 0 ? p.mask > 0 ? p.mask : p.cool : 0, p.mask > 0);
+  const msg = v.wait > 0 ? '' : aim === 'signal' ? T.aimSignal : aim === 'skill' ? w.aim : note || (now ? T.lesson[now.k === 'walk' && !padBox ? 'walkKeys' : now.k][1] : tip ? T.tips[tip.k === 'move' && padBox ? 'stick' : tip.k] : ''); msgH = 0; if (msg) { const mw = tall ? W - 60 : 760, n = lines(msg, 29, mw - 50).length, mh = 34 + n * 38, my = (col ? padBox.y : by) - mh - 22; const mx = arrows && !tall ? 330 + mw / 2 : W / 2; msgH = mh; slip(mx - mw / 2, my, mw, mh, 'rgba(246,236,210,.96)', C.amber, 4); para(msg, mx, my + mh / 2, 29, C.ink, mw - 50, 'center', 700); }
   const room = ROOM.now; let stop = ''; if (online && room && room.role === 'guest') { if (room.hold === 2) stop = T.hostAway; else if (room.quiet > 2.5) stop = T.weak; else if (room.hold === 1) stop = T.hostPaused; }
   if (v.wait > 0 || stop) { ctx.fillStyle = 'rgba(5,14,28,.72)'; ctx.fillRect(0, 190, W, H - 190); if (stop) para(stop, W / 2, H * 0.45, 40, C.cream, W - 100, 'center', 700); else { para(T.allCaught, W / 2, H * 0.4, 50, C.amber, W - 80, 'center', 700); para(T.chancesLeft(v.chances), W / 2, H * 0.4 + 70, 36, C.cream, W - 80); para(T.regroup, W / 2, H * 0.4 + 120, 30, C.soft, W - 80); } }
 }
@@ -315,7 +324,7 @@ const scenes = {
     draw() {
       backdrop(); if (tall) { text('Voleurs', 44, 120, 92, C.cream, 'left', 700, TITLE_FONT); text('de Phare', 44, 212, 92, C.amber, 'left', 700, TITLE_FONT); para(T.tag, 44, 330, 30, C.soft, 330, 'left'); }
       else { text(T.title, 70, 130, 84, C.cream, 'left', 700, TITLE_FONT); text(T.tag, 74, 200, 30, C.soft, 'left'); }
-      const x = tall ? 60 : 74, w = tall ? 600 : 460; let y = tall ? H * 0.6 : 250; show(nameBox, x, y, w, 76); y += 96; button('friends', T.friends, x, y, w, 92, () => { state.note = ''; scene = 'friends'; }); y += 108; button('solo', T.solo, x, y, w, 80, () => { scene = 'roles'; }, 'side'); y += 96; button('how', T.how, x, y, tall ? 440 : 330, 74, () => { state.from = 'title'; scene = 'help'; }, 'side'); sound2(x + (tall ? 456 : 346), y, tall ? 144 : 114); waiting();
+      const x = tall ? 60 : 74, w = tall ? 600 : 460; let y = tall ? Math.min(H * 0.57, H - 500) : 224; show(nameBox, x, y, w, 76); y += 96; button('friends', T.friends, x, y, w, 92, () => { state.note = ''; scene = 'friends'; }); y += 108; button('guide', T.guide, x, y, w, 80, guideStart, saved.guided ? 'side' : 'main'); y += 94; button('solo', T.solo, x, y, w, 80, () => { scene = 'roles'; }, 'side'); y += 96; button('how', T.how, x, y, tall ? 440 : 330, 74, () => { state.from = 'title'; scene = 'help'; }, 'side'); sound2(x + (tall ? 456 : 346), y, tall ? 144 : 114); waiting();
     },
   },
   help: {
@@ -332,8 +341,12 @@ const scenes = {
       backdrop(true); head(T.friends); const x = W / 2 - 300, y = tall ? 200 : 116; const busy = !!state.busy; show(nameBox, x, y, 600, 76);
       if (invited) { button('join', `${T.join} ${codeBox.value || invited}`, x, y + 110, 600, 100, busy ? null : joinTyped); show(codeBox, x, y + 240, 600, 76); button('open', T.open, x, y + 346, 600, 84, busy ? null : openRoom, 'side'); }
       else { button('open', T.open, x, y + 110, 600, 100, busy ? null : openRoom); text(T.orCode, W / 2, y + 256, 28, C.soft); show(codeBox, x, y + 290, 280, 84); button('join', T.join, x + 300, y + 290, 300, 84, busy ? null : joinTyped, 'side'); }
-      const say1 = state.note || state.busy; if (say1) para(say1, W / 2, y + 480, 30, state.note ? C.amber : C.cream, 600); button('back', T.back, W / 2 - 150, H - (tall ? 140 : 96), 300, 74, () => { ROOM.shut(); state.busy = ''; state.note = ''; scene = 'title'; }, 'side');
+      const say1 = state.note || state.busy; if (say1) para(say1, W / 2, y + 480, 30, state.note ? C.amber : C.cream, 600); if (invited && !busy) button('guide', T.guide, tall ? W / 2 - 150 : W / 2 + 170, H - (tall ? 236 : 96), 300, 74, guideStart, 'side'); button('back', T.back, W / 2 - 150, H - (tall ? 140 : 96), 300, 74, () => { ROOM.shut(); state.busy = ''; state.note = ''; scene = 'title'; }, 'side');
     },
+  },
+  guided: { // fin de la mission guidée
+    update(dt) { state.t += dt; if (!saved.guided) { saved.guided = true; keep(); } if (pressed('Enter') || pressed('Escape')) scene = 'title'; },
+    draw() { backdrop(true); head(T.guideEnd); const w = tall ? 620 : 760, x = W / 2 - 300, y = tall ? H * 0.5 : 360; slip(W / 2 - w / 2, tall ? 180 : 116, w, tall ? 300 : 200, 'rgba(13,32,56,.95)', '#2f5b78'); para(T.guideNext, W / 2, tall ? 330 : 216, 29, C.cream, w - 60); button('friends', T.friends, x, y, 600, 96, () => { scene = 'friends'; }); button('solo', T.solo, x, y + 112, 600, 80, () => { scene = 'roles'; }, 'side'); button('guide', T.guideAgain, x, y + 208, 380, 74, guideStart, 'side'); button('back', T.back, x + 396, y + 208, 204, 74, () => { scene = 'title'; }, 'side'); },
   },
   lobby: {
     update(dt) { state.t += dt; const r = ROOM.now; if (r && r.role === 'host' && pressed('Enter')) ROOM.start(); },
@@ -348,7 +361,7 @@ const scenes = {
     },
   },
   play: {
-    update(dt) { if (G && !online && has3d && !WORLD.ready && !WORLD.failed && !MANUAL) return; if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; if (G) held = true; return; } state.t += dt; advance(dt); if (view && scene === 'play') { keys(dt); watch(dt); } },
+    update(dt) { if (G && !online && has3d && !WORLD.ready && !WORLD.failed && !MANUAL) return; if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; if (G) held = true; return; } state.t += dt; advance(dt); if (view && scene === 'play') { keys(dt); watch(dt); if (les) guideStep(); } },
     draw() { if (!view) { ctx.fillStyle = C.deep; ctx.fillRect(0, 0, W, H); text(T.joining, W / 2, H / 2, 34); return; } drawWorld(); hud(); if (has3d && !WORLD.ready) { ctx.fillStyle = 'rgba(5,14,28,.9)'; ctx.fillRect(0, 108, W, H); para(WORLD.failed ? T.loadFailed : T.loading, W / 2, H / 2, 34, C.cream, W - 100); } },
   },
   pause: {
@@ -370,7 +383,7 @@ const scenes = {
 function advance(dt) { if (G) { G.step(); view = SIM.unpack(G.pack()); } else blend(dt); }
 function unpause() { held = false; scene = 'play'; }
 function replay() { if (!online) soloStart(); else if (ROOM.now && ROOM.now.role === 'host') ROOM.start(); else if (ROOM.now) { asked = true; ROOM.again(); } }
-function leave() { ROOM.shut(); G = null; view = null; held = false; online = false; reset(); scene = 'title'; }
+function leave() { ROOM.shut(); G = null; view = null; held = false; online = false; les = null; reset(); scene = 'title'; }
 let qr = { url: '', q: null };
 function qrCode(x, y, s) { const url = ROOM.link(); if (qr.url !== url) { const q = qrcode(0, 'M'); q.addData(url); q.make(); qr = { url, q }; } const n = qr.q.getModuleCount(), k = s / (n + 8); ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, s, s); ctx.fillStyle = '#000000'; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (qr.q.isDark(i, j)) ctx.fillRect(x + (j + 4) * k, y + (i + 4) * k, k + 0.4, k + 0.4); }
 function sound2(x, y, w) { const p = zone('mute', x, y, w, 74, () => setMuted(!muted)); slip(x, y + (p ? 3 : 0), w, 74, '#17395a', C.moon); ART.prop(ctx, 'son', x + w / 2 - 3, y + 37, 1.2, muted); }
@@ -389,7 +402,7 @@ function timer() { if (document.visibilityState === 'visible' && clock.now() - l
 window.game = {
   get scene() { return scene; }, get state() { return { ...state, zone: view ? view.zone : 0, chances: view ? view.chances : 0, x: view ? mine().x : 0, y: view ? mine().y : 0 }; },
   press(code) { hit.add(code); }, hold(code, on) { on ? down.add(code) : down.delete(code); }, get events() { return events; },
-  get view() { return view; }, get gpu() { return WORLD.info; }, get match() { return G; }, get me() { return me; }, get buttons() { return buttons.map(b => ({ id: b.id, on: !!b.fn, x: (b.x + b.w / 2) * scale, y: (b.y + b.h / 2) * scale + canvas.offsetTop })); }, get journal() { return JOURNAL; },
+  get view() { return view; }, get gpu() { return WORLD.info; }, get match() { return G; }, get me() { return me; }, get lesson() { return les; }, get buttons() { return buttons.map(b => ({ id: b.id, on: !!b.fn, x: (b.x + b.w / 2) * scale, y: (b.y + b.h / 2) * scale + canvas.offsetTop })); }, get journal() { return JOURNAL; },
   point(x, y) { const [a, b] = toScreen(x, y); return { x: a * scale + canvas.getBoundingClientRect().left, y: b * scale + canvas.getBoundingClientRect().top }; },
   step(n = 1, draw = true) { for (let i = 0; i < n; i++) step(); if (draw) drawFrame(); },
 };
