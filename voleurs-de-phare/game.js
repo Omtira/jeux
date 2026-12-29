@@ -130,7 +130,7 @@ let aim = '', mark = null, runOn = false, lastEvent = 0, fx = [], tips = {}, tip
 function reset() { state = { t: 0, score: 0, gained: '' }; }
 function begin(players, seat, seed) { // seed null : la partie se calcule chez l'hôte
   les = null; online = !!ROOM.now; cast = players; me = seat; G = seed === null ? null : SIM.create({ seed, players, tune }); reset();
-  view = G ? SIM.unpack(G.pack()) : null; buf = []; off = null; jit = 0; late = tune.delay; lags = []; ghost = G ? null : SIM.create({ seed: 1, players, tune }); trail = []; sentAt.clear(); pt = 0; aim = ''; mark = null; runOn = false; lastEvent = 0; fx = []; tips = {}; tip = null; endT = 0; prev = null; stride = {}; asked = false; held = false; note = '';
+  view = G ? SIM.unpack(G.pack()) : null; buf = []; off = null; jit = 0; reel = null; late = tune.delay; lags = []; ghost = G ? null : SIM.create({ seed: 1, players, tune }); trail = []; slip2.x = slip2.y = 0; sentAt.clear(); pt = 0; aim = ''; mark = null; runOn = false; lastEvent = 0; fx = []; tips = {}; tip = null; endT = 0; prev = null; stride = {}; asked = false; held = false; note = '';
   cam.free = false; cam.x = 9; cam.y = 58; if (JOURNAL) JOURNAL.clear(); scene = 'play';
 }
 function soloStart() { const seed = Number(params.get('seed')) || CONFIG.seed + saved.games; saved.games++; keep(); begin([{ name: saved.name || T.roles[saved.role].name, role: saved.role }], 0, seed); }
@@ -144,17 +144,19 @@ function arrive(s) { // un état de l'hôte ; un état plus vieux que le dernier
   const last = buf[buf.length - 1]; if (last && s.n < last.n) return; journal(s);
   const now = clock.now(), sample = s.t - now; lags.push(sample); if (lags.length > 30) lags.shift(); const best = Math.max(...lags);
   if (off === null || best > off) off = best; else off += (best - off) * 0.15; // l'hôte a calé un instant : on se recale sur lui en une ou deux secondes
-  jit = Math.max(jit * 0.97, off - sample); if (last && s.n === last.n) { buf[buf.length - 1] = SIM.unpack(s); return; }
+  jit = Math.max(jit * 0.99, off - sample); if (last && s.n === last.n) { buf[buf.length - 1] = SIM.unpack(s); return; }
   buf.push(SIM.unpack(s)); if (buf.length > 20) buf.shift(); settle(buf[buf.length - 1].players[me]);
 }
 // Un ami marche tout de suite sur son écran, avec les mêmes règles de marche ; l'hôte garde le dernier mot.
-let ghost = null, trail = [], pt = 0, oid = 0, lags = []; const sentAt = new Map(), WALKS = ['dir', 'go', 'act', 'stop', 'run'];
+let ghost = null, trail = [], pt = 0, oid = 0, lags = []; let reel = null; const slip2 = { x: 0, y: 0 }; // reel : l'heure de l'hôte affichée ici, qui avance d'un pas régulier
+// slip2 : l'écart corrigé qui reste à effacer à l'écran
+const sentAt = new Map(), WALKS = ['dir', 'go', 'act', 'stop', 'run'];
 const jailed = v => v.players[me].caged >= 0 || v.players[me].away || v.phase !== 'play' || v.wait > 0;
 function shift(dx, dy) { const p = ghost.S.players[me]; p.x += dx; p.y += dy; for (const q of trail) { q.x += dx; q.y += dy; } }
 function settle(q) { // compare la place donnée par l'hôte à la nôtre au même moment, et corrige l'écart en douceur
   if (!ghost || !q) return; const p = ghost.S.players[me]; if (!trail.length || !sentAt.has(q.got)) { if (!p.dir && !p.path.length) { p.x = q.x; p.y = q.y; p.a = q.a; trail = []; } return; }
   const t = sentAt.get(q.got) + q.age; let i = trail.length - 1; while (i > 0 && trail[i].t > t) i--; const dx = q.x - trail[i].x, dy = q.y - trail[i].y, d = Math.hypot(dx, dy);
-  if (d > tune.fix_snap) shift(dx, dy); else if (d > 0.03) shift(dx * tune.fix_soft, dy * tune.fix_soft);
+  if (d > tune.fix_snap) { shift(dx, dy); slip2.x = slip2.y = 0; } else if (d > 0.03) { const x = dx * tune.fix_soft, y = dy * tune.fix_soft; shift(x, y); slip2.x -= x; slip2.y -= y; }
 }
 function learn(v) { // ce que l'hôte sait du décor et des autres
   const S = ghost.S; S.wait = 0; S.phase = v.phase; S.open = v.open.slice(); v.keys.forEach((k, i) => { S.keys[i].got = k.got; }); S.lens.st = v.lens.st; S.lens.by = v.lens.by;
@@ -162,16 +164,20 @@ function learn(v) { // ce que l'hôte sait du décor et des autres
 }
 function predict() {
   const v = buf[buf.length - 1]; if (!ghost || !v || !view) return; pt += SIM.STEP; const q = v.players[me], p = ghost.S.players[me]; learn(v); let own = q;
-  if (jailed(v)) { p.x = q.x; p.y = q.y; p.a = q.a; p.dir = null; p.path = []; trail = []; }
-  else { ghost.walk(p); trail.push({ t: pt, x: p.x, y: p.y }); if (trail.length > 180) trail.shift(); own = { ...q, x: p.x, y: p.y, a: q.act >= 0 && !p.moving ? q.a : p.a, moving: p.moving, run: p.run }; }
+  if (jailed(v)) { p.x = q.x; p.y = q.y; p.a = q.a; p.dir = null; p.path = []; trail = []; slip2.x = slip2.y = 0; }
+  else { slip2.x *= 1 - SIM.STEP * 6; slip2.y *= 1 - SIM.STEP * 6; ghost.walk(p); trail.push({ t: pt, x: p.x, y: p.y }); if (trail.length > 180) trail.shift(); own = { ...q, x: p.x + slip2.x, y: p.y + slip2.y, a: q.act >= 0 && !p.moving ? q.a : p.a, moving: p.moving, run: p.run }; }
   view = { ...view, players: view.players.map((o, i) => i === me ? own : o) };
 }
 function blend(dt) { // entre deux états reçus, un peu dans le passé : le mouvement reste fluide
   if (!buf.length) return; late += (clamp(Math.max(tune.delay, jit + 1 / tune.send_rate), 0.05, 0.6) - late) * Math.min(1, dt * 2);
-  const t = clock.now() + off - late; let i = buf.length - 1; while (i > 0 && buf[i].t > t) i--;
+  const goal = clock.now() + off - late; reel = reel === null || Math.abs(goal - reel - dt) > 0.4 ? goal : reel + dt + (goal - reel - dt) * 0.06; const t = reel; let i = buf.length - 1; while (i > 0 && buf[i].t > t) i--;
   const a = buf[i], b = buf[i + 1]; if (!b) { view = a; return; }
-  const k = clamp((t - a.t) / (b.t - a.t || 1)), mix = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) > 1.5 ? p : { ...p, x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k), a: p.a + SIM.turn(p.a, q.a) * k };
-  view = { ...a, t: a.t + (b.t - a.t) * k, players: a.players.map((p, j) => b.players[j] ? mix(p, b.players[j]) : p), guards: a.guards.map(g => { const q = b.guards.find(h => h.n === g.n); return q ? mix(g, q) : g; }) };
+  view = between(a, b, clamp((t - a.t) / (b.t - a.t || 1)), a);
+}
+function between(a, b, k, base) { // la scène entre deux instants ; base : celle qui donne tout ce qui ne bouge pas
+  const last = base === b, mix = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) > (last ? 0.6 : 1.5) ? (last ? q : p) : { ...(last ? q : p), x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k), a: p.a + SIM.turn(p.a, q.a) * k };
+  const pair = (l, m) => (last ? m : l).map(o => { const id = o.n === undefined ? 'seat' : 'n', p = l.find(h => h[id] === o[id]), q = m.find(h => h[id] === o[id]); return p && q ? mix(p, q) : o; });
+  return { ...base, t: lerp(a.t, b.t, k), players: pair(a.players, b.players), guards: pair(a.guards, b.guards) };
 }
 function order(o) {
   if (G) { G.order(me, o); return; } if (!ROOM.now || !ROOM.now.up) return;
@@ -393,7 +399,7 @@ const scenes = {
   },
   pause: {
     update(dt) { if (!G) { state.t += dt; advance(dt); if (view) watch(dt); } if (scene === 'pause' && (pressed('KeyP') || pressed('Escape'))) unpause(); },
-    draw() { if (!view) { scenes.play.draw(); return; } drawWorld(); buttons = []; ctx.fillStyle = 'rgba(5,14,28,.8)'; ctx.fillRect(0, 0, W, H); const x = W / 2 - 260, y = H / 2 - 270; text(T.paused, W / 2, y - 40, 64, C.cream, 'center', 700, TITLE_FONT); button('resume', T.resume, x, y + 20, 520, 96, unpause); button('how', T.how, x, y + 134, 520, 80, () => { state.from = 'pause'; scene = 'help'; }, 'side'); button('mute', muted ? T.soundOff : T.sound, x, y + 232, 520, 80, () => setMuted(!muted), 'side'); button('fine', T.fine[WORLD.level], x, y + 330, 520, 80, () => { WORLD.setLevel((WORLD.level + 1) % 3); saved.level = WORLD.level; keep(); }, 'side'); button('quit', T.quit, x, y + 428, 520, 80, leave, 'side'); const r = ROOM.now; text(T.health(online && r && r.ms !== undefined ? r.ms : null, Math.round(1000 / beatMs)), W / 2, y + 544, 26, C.soft); },
+    draw() { if (!view) { scenes.play.draw(); return; } drawWorld(); buttons = []; ctx.fillStyle = 'rgba(5,14,28,.8)'; ctx.fillRect(0, 0, W, H); const x = W / 2 - 260, y = H / 2 - 270; text(T.paused, W / 2, y - 40, 64, C.cream, 'center', 700, TITLE_FONT); button('resume', T.resume, x, y + 20, 520, 96, unpause); button('how', T.how, x, y + 134, 520, 80, () => { state.from = 'pause'; scene = 'help'; }, 'side'); button('mute', muted ? T.soundOff : T.sound, x, y + 232, 520, 80, () => setMuted(!muted), 'side'); button('fine', T.fine[WORLD.level], x, y + 330, 520, 80, () => { WORLD.setLevel((WORLD.level + 1) % 3); saved.level = WORLD.level; keep(); }, 'side'); button('quit', T.quit, x, y + 428, 520, 80, leave, 'side'); const r = ROOM.now; const net = online && r && r.ms !== undefined; if (net) text(T.healthNet(r.ms, Math.round(jit * 1000)), W / 2, y + 538, 24, C.soft); text(T.health(Math.round(1000 / beatMs), Math.round(worstMs), WORLD.info), W / 2, y + (net ? 568 : 542), 24, C.soft); },
   },
   results: {
     update(dt) { state.t += dt; if (pressed('Enter')) replay(); if (!G) advance(dt); },
@@ -420,17 +426,25 @@ const wanted = new Set(); function show(el, x, y, w, h) { wanted.add(el); el.hid
 function step() { if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); } ROOM.beat(STEP); if (scene !== 'play') { padOff(); padBox = null; if (view) halt(); } scenes[scene].update(STEP); hit.clear(); }
 let last, acc = 0;
 function tick() { const now = clock.now(); let dt = Math.min(now - last, 0.25); if (Math.abs(dt - STEP) < 0.004) dt = STEP; acc += dt; last = now; // un écran à 60 images fait un pas par image, jamais zéro ou deux
-  while (acc >= STEP) { step(); acc -= STEP; } drawFrame(); }
+  while (acc >= STEP) { before = { view, state, t: state.t, x: cam.x, y: cam.y }; step(); acc -= STEP; } smooth(acc / STEP); }
+// Un écran à 90 ou 120 images par seconde, ou qui peine, ne tombe pas juste sur les pas du jeu : on dessine la place exacte entre deux pas.
+let before = null, drawn = null;
+function smooth(k) {
+  const b = before, now = view, t = state.t, x = cam.x, y = cam.y; drawn = view; if (!b || b.state !== state || !b.view || !now || b.view === now) { drawFrame(); return; }
+  view = drawn = between(b.view, now, k, now); state.t = lerp(b.t, t, k); if (!cam.free && Math.hypot(x - b.x, y - b.y) < 1) { cam.x = lerp(b.x, x, k); cam.y = lerp(b.y, y, k); }
+  try { drawFrame(); } finally { view = now; state.t = t; cam.x = x; cam.y = y; }
+}
 function drawFrame() { buttons = []; wanted.clear(); scenes[scene].draw(); for (const el of [nameBox, codeBox]) if (!wanted.has(el) && !el.hidden) { el.blur(); el.hidden = true; } }
-let shown = 0, beatMs = 17;
-function frame(now) { if (document.visibilityState === 'visible') { tick(); if (shown) { WORLD.pace(now - shown); beatMs += (now - shown - beatMs) * 0.05; } shown = now; } else shown = 0; requestAnimationFrame(frame); }
+let shown = 0, beatMs = 17, worstMs = 17; // mesurés pendant le jeu seulement, pour le menu pause
+function frame(now) { if (shown && now - shown < 9.5 && document.visibilityState === 'visible') { requestAnimationFrame(frame); return; } // écran à 120 : une image sur deux suffit et le téléphone chauffe moins
+  if (document.visibilityState === 'visible') { tick(); if (shown) { const ms = now - shown; WORLD.pace(ms); if (scene === 'play' && WORLD.ready && state.t > 5) { beatMs += (ms - beatMs) * 0.01; worstMs = Math.max(ms, worstMs + (beatMs - worstMs) * 0.002); } } shown = now; } else shown = 0; requestAnimationFrame(frame); }
 function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
 
 // ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
 window.game = {
   get scene() { return scene; }, get state() { return { ...state, zone: view ? view.zone : 0, chances: view ? view.chances : 0, x: view ? mine().x : 0, y: view ? mine().y : 0 }; },
   press(code) { hit.add(code); }, hold(code, on) { on ? down.add(code) : down.delete(code); }, get events() { return events; },
-  get view() { return view; }, get gpu() { return WORLD.info; }, get match() { return G; }, get me() { return me; }, get lesson() { return les; }, get buttons() { return buttons.map(b => ({ id: b.id, on: !!b.fn, x: (b.x + b.w / 2) * scale, y: (b.y + b.h / 2) * scale + canvas.offsetTop })); }, get journal() { return JOURNAL; },
+  get view() { return view; }, get drawn() { return drawn || view; }, get gpu() { return WORLD.info; }, get match() { return G; }, get me() { return me; }, get lesson() { return les; }, get buttons() { return buttons.map(b => ({ id: b.id, on: !!b.fn, x: (b.x + b.w / 2) * scale, y: (b.y + b.h / 2) * scale + canvas.offsetTop })); }, get journal() { return JOURNAL; },
   point(x, y) { const [a, b] = toScreen(x, y); return { x: a * scale + canvas.getBoundingClientRect().left, y: b * scale + canvas.getBoundingClientRect().top }; },
   step(n = 1, draw = true) { for (let i = 0; i < n; i++) step(); if (draw) drawFrame(); },
 };
