@@ -7,12 +7,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Le Grand Direct</title>
-<meta name="description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone et dans sa langue, en français, en anglais ou en arabe. Ou seul contre trois ordinateurs.">
+<meta name="description" content="Un quiz de plateau télé, surtout football et géographie : tout le monde répond en même temps, puis le noir et la révélation. Un seul joker par partie, et la dernière question compte double. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone et dans sa langue, en français, en anglais ou en arabe. Ou seul contre trois ordinateurs.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
 <meta property="og:site_name" content="Catalogue de jeux">
 <meta property="og:title" content="Le Grand Direct">
-<meta property="og:description" content="Un quiz de plateau télé, surtout football et géographie : dix questions, tout le monde répond en même temps, puis le noir et la révélation. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone et dans sa langue, en français, en anglais ou en arabe. Ou seul contre trois ordinateurs.">
+<meta property="og:description" content="Un quiz de plateau télé, surtout football et géographie : tout le monde répond en même temps, puis le noir et la révélation. Un seul joker par partie, et la dernière question compte double. Ouvre un salon, envoie le lien à tes amis et jouez de 2 à 8, chacun sur son téléphone et dans sa langue, en français, en anglais ou en arabe. Ou seul contre trois ordinateurs.">
 <meta property="og:url" content="https://omtira.github.io/jeux/le-grand-direct/">
 <meta property="og:image" content="https://omtira.github.io/jeux/le-grand-direct/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -43,7 +43,7 @@
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Le Grand Direct, un quiz en dix questions"></canvas>
+<canvas id="game" aria-label="Le Grand Direct, un quiz entre amis"></canvas>
 <a id="back" href="../index.html" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 1 L3 7 L9 13" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Catalogue</span></a>
 <input id="name" maxlength="12" dir="auto" autocomplete="off" spellcheck="false" aria-label="Ton prénom" placeholder="Ton prénom" hidden>
 <input id="code" dir="ltr" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code du salon" hidden>
@@ -57,7 +57,7 @@
 <script src="net.js"></script>
 <script>
 'use strict';
-// Le Grand Direct: a ten-question quiz on a TV set. The rules live in rules.js; this file only
+// Le Grand Direct: a quiz on a TV set. The rules live in rules.js; this file only
 // sends messages to the match and draws the view it gives back.
 
 // ---- Built to be checked ----------------------------------------------------------------
@@ -291,6 +291,7 @@ const SOUND = {
   pick: () => tone(520, 0.08), lock: () => { tone(392, 0.1); tone(587, 0.14, 'triangle', 0.3, 0.07); }, other: () => tone(300, 0.06, 'triangle', 0.18),
   show: () => [392, 494, 587].forEach((f, i) => tone(f, 0.16, 'triangle', 0.22, i * 0.06)), tick: () => tone(1100, 0.04, 'square', 0.09),
   roll: k => tone(78 + k * 26, 0.07, 'sawtooth', 0.12 + k * 0.12),
+  joker: () => [659, 988].forEach((f, i) => tone(f, 0.16, 'square', 0.12, i * 0.08)),
   right: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.32, i * 0.09)), wrong: () => { tone(233, 0.28, 'sawtooth', 0.15); tone(174, 0.45, 'sawtooth', 0.15, 0.2); },
   board: () => [440, 554, 659].forEach((f, i) => tone(f, 0.12, 'square', 0.08, i * 0.1)),
   win: () => [523, 523, 659, 784, 659, 784, 1047].forEach((f, i) => tone(f, 0.32, 'triangle', 0.32, i * 0.14)),
@@ -299,7 +300,8 @@ const SOUND = {
 // ---- What is kept between games -------------------------------------------------------------
 const KEY = 'le-grand-direct-stars', SAVE = 'le-grand-direct-save';
 const read = (k, d) => { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (e) { return d; } };
-const wins = read(KEY, { w0: [], w1: [], w2: [], wo: [] }), saved = read(SAVE, { name: '', hero: 0, level: 0, used: [], games: 0, best: 0, lang: '' });
+const wins = read(KEY, { w0: [], w1: [], w2: [], wo: [] }), saved = read(SAVE, { name: '', hero: 0, level: 0, used: [], games: 0, best: 0, bests: null, setup: null, lang: '' });
+saved.setup = RULES.cleanSetup(saved.setup); saved.bests = saved.bests || { 10: saved.best }; // one record per length; the old one was for ten questions
 function keep() { try { localStorage.setItem(KEY, JSON.stringify(wins)); localStorage.setItem(SAVE, JSON.stringify(saved)); } catch (e) {} }
 nameBox.value = saved.name;
 speak(LANG.pick(params.get('lang'), saved.lang, navigator.language));
@@ -315,13 +317,13 @@ function reset() {
   // each phone keeps its own starting point, or every friend's first game would ask the same questions ; ?seed= still replays one
   if (!saved.salt) { saved.salt = crypto.getRandomValues(new Uint32Array(1))[0] || 1; keep(); }
   seed = (Number(params.get('seed')) || CONFIG.seed + saved.salt) + saved.games * 7919;
-  state = { t: 0, score: 0, rank: 0, phase: '', question: 0, won: false, gained: '', plans: [], shown: [], beat: -1, mine: null, leaving: false };
+  state = { t: 0, score: 0, rank: 0, phase: '', question: 0, won: false, gained: '', plans: [], shown: [], beat: -1, mine: null, jokerAt: -1, leaving: false };
 }
 const keepName = () => { saved.name = nameBox.value.trim().slice(0, 12); keep(); };
 function newMatch(players) {
   reset(); saved.games++;
-  const pick = RULES.pickRound(QUESTIONS, saved.used, rng); saved.used = pick.used; keep();
-  match = RULES.createMatch({ players, round: pick.round, rng, cfg: tune });
+  const pick = RULES.pickRound(QUESTIONS, saved.used, rng, saved.setup); saved.used = pick.used; keep();
+  match = RULES.createMatch({ players, round: pick.round, rng, cfg: tune, time: saved.setup.time });
   state.shown = players.map(() => 0);
 }
 function start() {
@@ -334,18 +336,23 @@ function answer(k) {
   if (state.leaving) return;
   if (match) { if (match.send({ type: 'answer', player: 0, choice: k })) { SOUND.lock(); events.push('answer'); } return; }
   const me = view.players[view.me];
-  if (view.phase !== 'answer' || me.locked || view.left <= 0) return;
+  if (view.phase !== 'answer' || me.locked || view.left <= 0 || (view.out || []).includes(k)) return;
   state.mine = { k: 'answer', index: view.index, choice: k, at: view.t, wait: 0 };
   room.link.send(state.mine); me.locked = true; me.choice = k; SOUND.lock(); events.push('answer');
+}
+function joker(j) { // one for the whole game; the host decides, and hides it from the others until the reveal
+  const me = view.players[view.me]; if (state.leaving || view.phase !== 'answer' || me.locked || me.spent !== false) return;
+  if (match) { if (match.send({ type: 'joker', player: 0, joker: j })) look(match.view(0)); } else room.link.send({ k: 'joker', index: view.index, joker: j });
 }
 function next() { if (match && match.send({ type: 'next' })) SOUND.pick(); }
 function look(v) { // the newest view; a new phase plays its sound
   view = v;
+  if (view.phase === 'answer' && view.players[view.me].joker && state.jokerAt !== view.index) { state.jokerAt = view.index; SOUND.joker(); events.push('joker'); }
   if (view.phase !== state.phase || view.index + 1 !== state.question) {
     state.phase = view.phase; state.question = view.index + 1; state.beat = -1;
     const me = view.players[view.me];
     if (view.phase === 'read') SOUND.show();
-    if (view.phase === 'answer' && !room) state.plans = [1, 2, 3].map(i => ({ i, ...RULES.planBot(saved.level, match.host.good, match.host.level, rng, tune) }));
+    if (view.phase === 'answer' && !room) state.plans = [1, 2, 3].map(i => ({ i, ...RULES.planBot(saved.level, match.host.good, match.host.level, rng, tune, { limit: view.limit, jokers: match.host.left(i) }) }));
     if (view.phase === 'reveal') { (me.gain ? SOUND.right : SOUND.wrong)(); events.push(me.gain ? 'right' : 'wrong'); state.score = me.score; }
     if (view.phase === 'board') SOUND.board();
     if (view.phase === 'done') finish();
@@ -354,7 +361,7 @@ function look(v) { // the newest view; a new phase plays its sound
 function finish() {
   state.score = view.players[view.me].score;
   state.rank = view.order.indexOf(view.me) + 1; state.won = state.rank === 1; state.end = 0; state.gained = T.places[state.rank];
-  state.record = state.score > saved.best; if (state.record) saved.best = state.score;
+  state.record = state.score > (saved.bests[view.total] || 0); if (state.record) saved.bests[view.total] = state.score;
   if (state.won) wins[room ? 'wo' : 'w' + saved.level].push(1);
   keep(); (state.won ? SOUND.win : SOUND.board)(); scene = 'results';
 }
@@ -398,6 +405,7 @@ function hear(id, m) { // the host reads a phone's message; nothing in it is tru
   if (!p) return;
   p.quiet = 0;
   if (m.k === 'answer' && match && p.seat !== null && m.index === view.index) { if (match.send({ type: 'answer', player: p.seat, choice: m.choice, at: m.at })) SOUND.other(); }
+  if (m.k === 'joker' && match && p.seat !== null && m.index === view.index) match.send({ type: 'joker', player: p.seat, joker: m.joker });
   if (m.k === 'bye') { room.link.drop(id); part(id); }
 }
 function part(id) { // a phone left or went silent: its seat waits for it, the others go on
@@ -410,7 +418,7 @@ function part(id) { // a phone left or went silent: its seat waits for it, the o
 const roster = () => room.members.filter(m => !m.away).map(m => ({ name: m.name, hero: m.hero }));
 function tellRoom() { // who is there; a player in the match gets views instead
   const list = roster(), present = here();
-  for (const m of room.members) if (m.id && (!match || m.seat === null)) room.link.send(m.id, { k: 'lobby', players: list, you: present.indexOf(m), running: !!match });
+  for (const m of room.members) if (m.id && (!match || m.seat === null)) room.link.send(m.id, { k: 'lobby', players: list, you: present.indexOf(m), running: !!match, setup: saved.setup });
 }
 function tellMatch() {
   for (const m of room.members) if (m.id && m.seat !== null) room.link.send(m.id, { k: 'view', match: room.match, view: match.view(m.seat) });
@@ -427,7 +435,7 @@ function toLobby() {
 function hostBeat(dt) { // every step, whatever the scene
   room.beat += dt;
   for (const m of room.members.slice()) if (m.id) { m.quiet += dt; if (m.quiet > SILENCE) { const id = m.id; room.link.drop(id); part(id); } }
-  if (match) { const v = match.view(0), sig = v.phase + v.index + v.players.map(p => (p.locked ? 'L' : '-') + (p.away ? 'A' : '-')).join(''); if (sig !== room.sent) { room.sent = sig; tellMatch(); } }
+  if (match) { const v = match.view(0), sig = v.phase + v.index + v.players.map(p => (p.locked ? 'L' : '-') + (p.away ? 'A' : '-')).join('') + match.host.jokers; if (sig !== room.sent) { room.sent = sig; tellMatch(); } }
   if (room.beat >= BEAT) { room.beat = 0; tellRoom(); if (match) tellMatch(); }
 }
 
@@ -459,14 +467,15 @@ function receive(m) {
   if (m.k === 'bye') { lost(T.closed); return; }
   if (m.k === 'lobby' && Array.isArray(m.players)) {
     if (!room.known) SOUND.show();
-    room.known = true; room.players = m.players; room.you = m.you; room.running = m.running;
+    room.known = true; room.players = m.players; room.you = m.you; room.running = m.running; room.setup = m.setup ? RULES.cleanSetup(m.setup) : null;
     if (scene !== 'lobby') { reset(); view = null; scene = 'lobby'; }
   }
   if (m.k === 'view' && m.view) {
     room.known = true;
     if (m.match !== room.match || scene === 'lobby' || scene === 'friends') { room.match = m.match; reset(); state.shown = m.view.players.map(p => m.view.phase === 'reveal' ? p.score - p.gain : p.score); scene = 'play'; }
     const mine = state.mine, me = m.view.players[m.view.me];
-    if (mine && mine.index === m.view.index && m.view.phase === 'answer') { if (me.locked) state.mine = null; else { me.locked = true; me.choice = mine.choice; } } // our answer is still on its way
+    if (mine && (m.view.out || []).includes(mine.choice)) state.mine = null; // our 50/50 crossed it out on the way: choose again
+    else if (mine && mine.index === m.view.index && m.view.phase === 'answer') { if (me.locked) state.mine = null; else { me.locked = true; me.choice = mine.choice; } } // our answer is still on its way
     else state.mine = null;
     look(m.view);
   }
@@ -520,7 +529,8 @@ function moodOf(p) {
   if (view.phase === 'reveal' || view.phase === 'board') return p.gain ? 'happy' : 'sad';
   return p.locked ? 'locked' : view.phase === 'answer' ? 'think' : 'idle';
 }
-function chosen(p, x, y, k) { // what a player had picked, shown at the reveal
+function chosen(p, x, y, k) { // what a player had picked, shown at the reveal, with the joker played
+  if (p.joker) { box(x - 26 * k, y - 62 * k, 52 * k, 30 * k, 8 * k, C.gold, C.ink, 3); label(p.joker === 'half' ? '50/50' : 'x2', x, y - 46 * k, 20 * k, C.ink, 'center', 44 * k); }
   box(x - 26 * k, y - 26 * k, 52 * k, 52 * k, 12 * k, p.choice === null ? '#59639f' : ANSWERS[p.choice].c, p.gain ? C.good : C.bad, 5);
   if (p.choice === null) mark('no', x, y, 14 * k, C.cream); else mark(ANSWERS[p.choice].m, x, y, 17 * k, C.ink);
 }
@@ -541,7 +551,7 @@ function stage() { // the wide set: everybody behind a desk
     if (!p.gain) { ctx.fillStyle = 'rgba(8,11,36,0.55)'; ctx.fillRect(seat(i) - gap / 2, 404, gap, 316); }
     const s = Math.max(0.7, k);
     chosen(p, seat(i) + 92 * k, 566, s);
-    if (p.gain) text(`+${fmt(p.gain)}`, seat(i) - (k < 0.8 ? 0 : 98), (k < 0.8 ? 420 : 572) - (calm ? 0 : ease(view.t) * 14), 26 * s, C.good);
+    if (p.gain) text(`+${fmt(p.gain)}`, seat(i) - (k < 0.8 ? 0 : 98), (k < 0.8 ? 440 : 572) - (calm ? 0 : ease(view.t) * 14), 26 * s, C.good);
   });
   if (!dark) view.players.forEach((p, i) => tagOn(p, seat(i) - 96 * k, reveal ? 588 : 578, Math.max(0.9, k)));
 }
@@ -570,7 +580,7 @@ function pauseButton(x, y, s = 46) { // online nobody can stop the match, so the
   ctx.fillStyle = C.cream; ctx.fillRect(x + s * 0.3, y + s * 0.26, s * 0.13, s * 0.48); ctx.fillRect(x + s * 0.57, y + s * 0.26, s * 0.13, s * 0.48);
 }
 function clockRing(x, y, r, lw) {
-  const left = view.left, f = clamp(left / tune.answer_time), hot = view.phase === 'answer' && left <= 5;
+  const left = view.left, f = clamp(left / (view.limit || tune.answer_time)), hot = view.phase === 'answer' && left <= 5;
   ctx.save(); if (rtl) { ctx.translate(2 * x, 0); ctx.scale(-1, 1); } // a clock turns the same way everywhere
   ctx.lineWidth = lw; ctx.strokeStyle = '#36418f'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
   ctx.strokeStyle = hot ? C.bad : C.gold; ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); if (f > 0) ctx.stroke(); ctx.restore();
@@ -605,11 +615,11 @@ function questionPanel() {
 function nextButton() { if (!match) return; button(T.next, 1090, 132, 178, 60, next); text(T.enter, 1148, 112, 18, C.soft); }
 function answerPanel() {
   const q = say(view.question, lang), me = view.players[view.me];
-  if (!q.options) { text(T.soonAnswers, W / 2, tall ? 600 : 302, tall ? 32 : 26, C.soft); return; }
+  if (!q.options) { if (view.times > 1) label(T.doubled, W / 2, tall ? 540 : 250, tall ? 46 : 40, C.gold, 'center', W - 60); text(T.soonAnswers, W / 2, tall ? 600 : 302, tall ? 32 : 26, C.soft); return; }
   q.options.forEach((o, k) => {
-    const x = tall ? 20 : k % 2 ? 648 : 24, y = tall ? 386 + k * 114 : k < 2 ? 210 : 308, w = tall ? 680 : 608, h = tall ? 102 : 86, my = y + h / 2, a = ANSWERS[k], open = q.good !== null, s = h - 20;
-    const can = view.phase === 'answer' && !me.locked, over = can && zone(x, y, w, h, () => answer(k)), mine = me.choice === k, good = open && q.good === k;
-    ctx.globalAlpha = open && !good && !mine ? 0.45 : view.phase === 'answer' && me.locked && !mine ? 0.65 : 1;
+    const x = tall ? 20 : k % 2 ? 648 : 24, y = tall ? 386 + k * 98 : k < 2 ? 206 : 286, w = tall ? 680 : 608, h = tall ? 88 : 72, my = y + h / 2, a = ANSWERS[k], open = q.good !== null, s = h - 20;
+    const out = !open && (view.out || []).includes(k), can = view.phase === 'answer' && !me.locked && !out, over = can && zone(x, y, w, h, () => answer(k)), mine = me.choice === k, good = open && q.good === k;
+    ctx.globalAlpha = out ? 0.2 : open && !good && !mine ? 0.45 : view.phase === 'answer' && me.locked && !mine ? 0.65 : 1;
     box(x, y, w, h, 16, good ? '#1f7a48' : over ? '#35409a' : C.panel, good ? C.good : mine ? C.cream : a.c, good || mine ? 6 : 4);
     box(x + 10, y + 10, s, s, 12, a.c); mark(a.m, x + 10 + s / 2, my, s * 0.32, C.ink);
     label(o, x + s + 30, my + 2, tall ? 36 : 30, C.cream, 'left', w - s - 130);
@@ -618,6 +628,21 @@ function answerPanel() {
     ctx.globalAlpha = 1;
   });
 }
+function jokerRow() { // under the answers: the jokers to play, then what counts for this question
+  const me = view.players[view.me], y = tall ? 782 : 366, h = tall ? 62 : 40, w = tall ? 332 : 300, gap = 16, x = W / 2 - w - gap / 2, size = tall ? 30 : 21, last = view.times > 1;
+  if (view.phase === 'answer' && !me.locked && me.spent === false) {
+    const name = (s, key) => tall ? s : `${key}   ${s}`;
+    button(name(T.jokerHalf, 5), x, y, w, h, () => joker('half'), false, size);
+    if (last) label(T.doubled, x + w + gap + w / 2, y + h / 2 + 1, size, C.gold, 'center', w); else button(name(T.jokerDouble, 6), x + w + gap, y, w, h, () => joker('double'), false, size);
+    return;
+  }
+  const reveal = view.phase === 'reveal', bits = reveal && !me.gain ? [] : [
+    me.joker === 'half' && !reveal && T.halfOn, me.joker === 'double' && T.doubleOn, last && view.phase !== 'read' && T.doubled,
+    reveal ? me.bonus > 0 && T.streakGain(me.streak, fmt(me.bonus)) : me.streak > 1 && T.streak(me.streak)].filter(Boolean);
+  if (!bits.length) return;
+  box(W / 2 - (tall ? 340 : 316), y, tall ? 680 : 632, h, 12, C.ink); label(bits.join('   ·   '), W / 2, y + h / 2 + 1, size, C.gold, 'center', tall ? 650 : 610);
+}
+const setupLine = s => [T.questions(s.count), T.difficulties[s.level], T.seconds(RULES.limitOf(s.time, tune)), s.themes.length === RULES.THEMES.length ? T.allThemes : s.themes.length === 1 ? T.themes[s.themes[0]] || s.themes[0] : T.someThemes(s.themes.length)].join(' · ');
 function boardPanel() {
   const n = view.players.length, last = view.index === view.total - 1, top = Math.max(1, ...view.players.map(p => p.score)), go = ease((view.t - 0.9) / 0.9);
   const b = tall ? { x: 20, y: 112, w: 680, row: 104 } : { x: 140, y: 18, w: 940, row: n > 4 ? 72 : 76 }, h = b.row - 10, kh = h / 66;
@@ -676,7 +701,10 @@ const startMatch = () => { SOUND.pick(); start(); };
 const toFriends = () => { keepName(); SOUND.pick(); state.note = ''; scene = 'friends'; };
 const joinInvited = () => { SOUND.pick(); enterRoom(invited); };
 const again = () => { SOUND.pick(); if (!room) start(); else if (room.role === 'host') startOnline(); };
-const setHero = h => { saved.hero = (h + 6) % 6; SOUND.pick(); }, setLevel = l => { saved.level = clamp(l, 0, 2); SOUND.pick(); };
+const setHero = h => { saved.hero = (h + 6) % 6; SOUND.pick(); }, setLevel = l => { saved.level = clamp(l, 0, 2); keep(); SOUND.pick(); };
+const tweak = o => { saved.setup = RULES.cleanSetup({ ...saved.setup, ...o }); keep(); SOUND.pick(); if (room) tellRoom(); };
+const toggleTheme = t => { const on = saved.setup.themes, left = on.includes(t) ? on.filter(x => x !== t) : [...on, t]; if (left.length) tweak({ themes: left }); }; // one theme at least
+const openSetup = () => { keepName(); SOUND.pick(); scene = 'setup'; }, closeSetup = () => { SOUND.pick(); scene = room ? 'lobby' : 'title'; };
 const scenes = {
   figures: {
     update(dt) { state.t += dt; },
@@ -686,7 +714,7 @@ const scenes = {
     update(dt) {
       state.t += dt;
       if (pressed('ArrowLeft')) setHero(saved.hero + (rtl ? 1 : -1)); if (pressed('ArrowRight')) setHero(saved.hero + (rtl ? -1 : 1));
-      if (pressed('ArrowUp')) setLevel(saved.level + 1); if (pressed('ArrowDown')) setLevel(saved.level - 1);
+      if (pressed('KeyR')) openSetup();
       if (pressed('Enter') || pressed('Space')) (invited ? joinInvited : startMatch)();
     },
     draw() {
@@ -707,12 +735,34 @@ const scenes = {
         text(T.invited(invited), W / 2, tall ? 870 + o : 548, tall ? 32 : 24, C.cream);
         bigButton(T.joinGame, tall ? 110 : 440, tall ? 910 + o : 580, tall ? 500 : 400, tall ? 100 : 72, joinInvited, tall ? 40 : 30);
       } else {
-        text(T.cpuLevel, W / 2, tall ? 856 + o : 526, tall ? 28 : 20, C.soft);
-        T.levels.forEach((l, i) => button(l, tall ? 26 + i * 226 : 380 + i * 180, tall ? 880 + o : 544, tall ? 216 : 160, tall ? 68 : 46, () => setLevel(i), saved.level === i, tall ? 30 : 22));
+        text(T.setup, W / 2, tall ? 856 + o : 526, tall ? 28 : 20, C.soft);
+        button(setupLine(saved.setup), tall ? 26 : 330, tall ? 880 + o : 544, tall ? 668 : 620, tall ? 68 : 46, openSetup, false, tall ? 30 : 22);
         bigButton(T.withFriends, tall ? 26 : 330, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, toFriends, tall ? 36 : 28); bigButton(T.alone, tall ? 365 : 650, tall ? 968 + o : 608, tall ? 329 : 300, tall ? 92 : 62, startMatch, tall ? 36 : 28);
       }
-      if (!tall) { text(T.keys(!!invited), W / 2, 696, 19, C.soft); if (saved.best) text(T.best(fmt(saved.best)), 1250, 696, 19, C.gold, 'right'); }
+      if (!tall) { text(T.keys(!!invited), W / 2, 696, 19, C.soft); const best = saved.bests[saved.setup.count]; if (best) text(T.best(fmt(best)), 1250, 696, 19, C.gold, 'right'); }
       ['fr', 'en', 'ar'].forEach((l, i) => button(LANG.WORDS[l].tab, tall ? 340 + i * 96 : 1004 + i * 70, 16, tall ? 90 : 64, tall ? 72 : 46, () => setLang(l), lang === l, tall ? 30 : 22));
+      if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
+    },
+  },
+  setup: { // the length, the difficulty, the time and the themes, for a game alone or with friends
+    update(dt) { state.t += dt; if (pressed('Enter') || pressed('Escape')) closeSetup(); },
+    draw() {
+      const s = saved.setup, rows = [
+        [T.count, RULES.COUNTS.map(n => [`${n}`, () => tweak({ count: n }), s.count === n])],
+        [T.difficulty, T.difficulties.map((l, i) => [l, () => tweak({ level: i }), s.level === i])],
+        [T.time, RULES.TIMES.map((_, i) => [T.seconds(RULES.limitOf(i, tune)), () => tweak({ time: i }), s.time === i])],
+        [T.themesTitle, RULES.THEMES.map(t => [T.themes[t] || t, () => toggleTheme(t), s.themes.includes(t)])]];
+      if (!room) rows.push([T.cpuLevel, T.levels.map((l, i) => [l, () => setLevel(i), saved.level === i])]);
+      backdrop(); beam(W / 2, H - 20, 420, 0.14); text(T.setup, W / 2, tall ? 60 + (H - 1080) / 2 : 56, tall ? 48 : 44, C.gold);
+      let y = tall ? 124 + (H - 1080) / 2 : 120;
+      for (const [title, items] of rows) {
+        const cols = tall && items.length > 3 ? 2 : items.length, all = tall ? 668 : 760, w = (all - (cols - 1) * 10) / cols, h = tall ? 72 : 60, x0 = tall ? 26 : 440, top = tall ? y + 24 : y;
+        if (tall) text(title, W / 2, y, 28, C.soft); else label(title, 410, y + h / 2 + 1, 24, C.soft, 'right', 330);
+        items.forEach(([l, act, on], i) => button(l, x0 + i % cols * (w + 10), top + Math.floor(i / cols) * (h + 10), w, h, act, on, tall ? 30 : 24));
+        y += tall ? 132 + (Math.ceil(items.length / cols) - 1) * (h + 10) : 82;
+      }
+      bigButton(T.done, W / 2 - 180, tall ? y - 6 : 560, 360, tall ? 88 : 70, closeSetup, tall ? 38 : 30);
+      para(T.rules, W / 2, tall ? y + 146 : 672, tall ? 26 : 21, C.cream, W - 60);
       if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
     },
   },
@@ -752,7 +802,10 @@ const scenes = {
       const by = tall ? H - 220 : 590;
       if (host) { if (list.length > 1) bigButton(T.launch, x - 230, by, 460, tall ? 100 : 80, startOnline, 38); else text(T.needTwo, x, by + 40, tall ? 30 : 26, C.soft); }
       else para(room.running ? T.running : T.soon(list[0] ? shown(list[0].name) : T.theHost), x, by + 40, tall ? 32 : 26, C.cream, W - 80);
-      button(T.quit, tall ? x - 130 : 24, tall ? H - 96 : 24, tall ? 260 : 160, tall ? 76 : 56, leave, false, tall ? 30 : 24); if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
+      const chosenSetup = host ? saved.setup : room.setup;
+      if (host) button(setupLine(chosenSetup), tall ? 256 : 890, tall ? H - 96 : by + 12, tall ? 438 : 366, tall ? 76 : 56, openSetup, false, tall ? 28 : 22);
+      else if (chosenSetup) label(setupLine(chosenSetup), x, tall ? H - 118 : by + 96, tall ? 28 : 22, C.gold, 'center', W - 60);
+      button(T.quit, tall ? (host ? 26 : x - 130) : 24, tall ? H - 96 : 24, tall ? (host ? 220 : 260) : 160, tall ? 76 : 56, leave, false, tall ? 30 : 24); if (tall) soundButton(632, 16, 72); else soundButton(1222, 16);
       if (state.bigQr) { // held up for the whole table
         zone(0, 0, W, H, () => { state.bigQr = false; }); ctx.fillStyle = 'rgba(4,6,22,0.92)'; ctx.fillRect(0, 0, W, H);
         const s = tall ? 640 : 540, top = tall ? H / 2 - 370 : 74; text(T.scan, x, top - 36, tall ? 38 : 30, C.gold); drawQr(x - s / 2, top, s);
@@ -766,11 +819,16 @@ const scenes = {
       if (pressed('KeyP') || pressed('Escape')) { if (room) state.leaving = !state.leaving; else { scene = 'pause'; return; } }
       state.t += dt;
       for (let k = 0; k < 4; k++) if (pressed('Digit' + (k + 1)) || pressed('Numpad' + (k + 1))) answer(k);
+      RULES.JOKERS.forEach((j, i) => { if (pressed('Digit' + (i + 5)) || pressed('Numpad' + (i + 5))) joker(j); });
       if (!state.leaving && (pressed('Enter') || pressed('Space'))) next();
       if (match) { match.update(dt); look(match.view(0)); if (scene !== 'play') return; }
       else { view.t += dt; if (view.phase === 'answer') view.left = Math.max(0, view.left - dt); } // between two views the clock runs on here
       if (view.phase === 'answer') {
-        if (!room) for (const b of state.plans) if (!b.done && view.t >= b.at) { b.done = true; if (match.send({ type: 'answer', player: b.i, choice: b.choice })) SOUND.other(); }
+        if (!room) for (const b of state.plans) if (!b.done && view.t >= b.at) {
+          b.done = true; if (b.joker) match.send({ type: 'joker', player: b.i, joker: b.joker });
+          const out = match.view(b.i).out, choice = out.includes(b.choice) ? [0, 1, 2, 3].find(k => k !== match.host.good && !out.includes(k)) : b.choice;
+          if (match.send({ type: 'answer', player: b.i, choice })) SOUND.other();
+        }
         const s = Math.ceil(view.left); if (s <= 5 && s !== state.beat) { state.beat = s; SOUND.tick(); }
       }
       if (view.phase === 'dark') { const b = Math.floor(view.t * 14); if (b !== state.beat) { state.beat = b; SOUND.roll(clamp(view.t / view.length)); } }
@@ -779,9 +837,9 @@ const scenes = {
     draw() {
       backdrop();
       if (view.phase === 'board') { if (!tall && view.players.length < 5) stage(); boardPanel(); }
-      else { if (tall) tiles(856); else stage(); questionPanel(); answerPanel(); }
+      else { if (tall) tiles(856); else stage(); questionPanel(); answerPanel(); jokerRow(); }
       if (!tall && view.index === 0 && view.phase === 'answer') { // the first question teaches the game
-        box(280, 404, 720, 34, 12, C.gold); text(view.players[view.me].locked ? T.notedWide : T.tapWide, W / 2, 422, 20, C.ink);
+        box(200, 412, 880, 32, 12, C.gold); label(view.players[view.me].locked ? T.notedWide : T.tapWide, W / 2, 429, 20, C.ink, 'center', 850);
       }
       if (view.phase === 'dark') { ctx.fillStyle = `rgba(4,6,22,${0.9 * ease(view.t / 0.35)})`; ctx.fillRect(0, 0, W, H); text(T.suspense, W / 2, H * 0.42, tall ? 44 : 40, C.gold); }
       if (!tall) { pauseButton(1222, 16); soundButton(1222, 72); }
