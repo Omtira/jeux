@@ -66,8 +66,11 @@
   chances_solo: { value: 5,    min: 1,   max: 9,   step: 1 },    // à l'entraînement, seul
   dawn:         { value: 720,  min: 120, max: 1800, step: 30 },  // l'aube, s
 
-  send_rate:    { value: 15,   min: 4,   max: 30,  step: 1 },    // états envoyés par seconde aux téléphones
-  delay:        { value: 0.14, min: 0.04, max: 0.6, step: 0.02 }, // retard d'affichage qui absorbe les à-coups, s
+  send_rate:    { value: 20,   min: 4,   max: 30,  step: 1 },    // états envoyés par seconde aux téléphones
+  delay:        { value: 0.1,  min: 0.04, max: 0.6, step: 0.02 }, // retard d'affichage qui absorbe les à-coups, s
+
+  fix_soft:     { value: 0.15, min: 0.02, max: 1,   step: 0.01 }, // chez un ami : part de l'écart avec l'hôte corrigée à chaque état
+  fix_snap:     { value: 1.2,  min: 0.5, max: 4,   step: 0.1 },  // au-delà de cet écart, en cases, il se replace d'un coup
 
   cam_tilt:     { value: 52,   min: 35,  max: 85,  step: 1 },    // inclinaison de la caméra, degrés (90 : droit au-dessus)
   cam_tall:     { value: 10,   min: 6,   max: 20,  step: 0.5 },  // cases visibles en largeur, téléphone tenu droit

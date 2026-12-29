@@ -2,7 +2,7 @@
 // Question: Avancer ensemble d'ombre en ombre sous le faisceau du phare donne-t-il envie de préparer un plan à plusieurs ?
 // Date: 2026-12-25
 // La connexion entre téléphones (PeerJS), reprise du quiz avec un second canal. « ordres » livre tout,
-// dans l'ordre. « etat » n'attend pas un message en retard : seul l'état le plus récent compte.
+// dans l'ordre. « etat » ne renvoie jamais un message perdu : seul l'état le plus récent compte.
 // Ce fichier transporte des messages et rien d'autre.
 (function (root) {
   const PREFIX = 'voleurs-de-phare-', LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // sans voyelle : aucun mot
@@ -19,7 +19,10 @@
   const cleanCode = s => String(s || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   const isCode = s => s.length === 4 && [...s].every(c => LETTERS.includes(c));
   const make = id => id ? new root.Peer(id, root.NET_SERVER) : new root.Peer(root.NET_SERVER); // NET_SERVER : un relais local, pour les essais
-  const JAM = 60000; // octets en attente au-delà desquels on saute un état
+  const JAM = 4000; // octets en attente au-delà desquels on saute un état : quelques états, pas des secondes de retard
+  function lane(c) { // la voie rapide, sur la connexion déjà ouverte. PeerJS, lui, renvoie toujours les messages perdus.
+    try { return c.peerConnection.createDataChannel('etat', { negotiated: true, id: 200, ordered: false, maxRetransmits: 0 }); } catch (e) { return null; }
+  }
 
   // on : open(code), message(id, msg), gone(id), error()
   function host(on) {
@@ -30,9 +33,9 @@
       peer.on('open', () => { if (!closed && !ready) { ready = true; on.open(code); } });
       peer.on('connection', c => {
         const id = c.peer, fast = c.label === 'etat';
-        c.on('open', () => { const l = links.get(id) || {}; l[fast ? 'state' : 'orders'] = c; links.set(id, l); });
+        c.on('open', () => { const l = links.get(id) || {}; l[fast ? 'state' : 'orders'] = c; if (!fast) { l.lane = lane(c); l.ready = false; } links.set(id, l); });
         if (fast) return;
-        c.on('data', m => { if (!closed && m && typeof m === 'object') on.message(id, m); });
+        c.on('data', m => { if (m && m.k === 'fast') { const l = links.get(id); if (l) l.ready = true; return; } if (!closed && m && typeof m === 'object') on.message(id, m); });
         c.on('close', () => { const l = links.get(id); if (l && l.orders === c) { links.delete(id); if (!closed) on.gone(id); } });
       });
       peer.on('disconnected', () => { if (!closed) setTimeout(() => { if (!closed && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000); });
@@ -44,7 +47,7 @@
     load().then(() => { if (!closed) open(); }, () => on.error());
     return {
       send(id, m) { const l = links.get(id), c = l && l.orders; if (c && c.open) c.send(m); },
-      state(id, m) { const l = links.get(id); if (!l) return; const c = l.state && l.state.open ? l.state : l.orders; if (c && c.open && !(c.dataChannel && c.dataChannel.bufferedAmount > JAM)) c.send(m); },
+      state(id, m) { const l = links.get(id); if (!l) return; if (l.ready && l.lane && l.lane.readyState === 'open') { if (l.lane.bufferedAmount <= JAM) l.lane.send(JSON.stringify(m)); return; } const c = l.state && l.state.open ? l.state : l.orders; if (c && c.open && !(c.dataChannel && c.dataChannel.bufferedAmount > JAM)) c.send(m); },
       drop(id) { const l = links.get(id); links.delete(id); if (l) setTimeout(() => { if (l.orders) l.orders.close(); if (l.state) l.state.close(); }, 300); },
       close() { closed = true; if (peer) setTimeout(() => peer.destroy(), 300); }, // le dernier message a le temps de partir
     };
@@ -62,7 +65,9 @@
         if (link || over) return;
         const hear = m => { if (!over && m && typeof m === 'object') on.message(m); };
         link = peer.connect(PREFIX + code, { label: 'ordres', serialization: 'json', reliable: true });
-        link.on('open', () => { clearTimeout(limit); if (over) return; on.open(); peer.connect(PREFIX + code, { label: 'etat', serialization: 'json', reliable: false }).on('data', hear); });
+        link.on('open', () => { clearTimeout(limit); if (over) return; on.open();
+          const d = lane(link); if (!d) return; const ready = () => link.send({ k: 'fast' }); if (d.readyState === 'open') ready(); else d.onopen = ready; // sans elle, les états passent par « ordres »
+          d.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (x) { return; } hear(m); }; });
         link.on('data', hear);
         link.on('close', () => { if (!over) { over = true; peer.destroy(); on.gone(); } });
       });

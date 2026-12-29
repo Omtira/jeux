@@ -19,12 +19,12 @@ const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
 const nameBox = document.getElementById('name'), codeBox = document.getElementById('code');
 const deep = document.getElementById('world'), has3d = WORLD.start(deep, readLevel()); // la 3D est dessous, les textes et boutons dessus
 const cam = { x: 9, y: 58, free: false };
-function readLevel() { try { return Math.max(0, Math.min(2, JSON.parse(localStorage.getItem('voleurs-de-phare') || '{}').level | 0)); } catch (e) { return 0; } }
+function readLevel() { const first = matchMedia('(pointer: coarse)').matches ? 1 : 0; try { const v = JSON.parse(localStorage.getItem('voleurs-de-phare') || '{}').level; return v === undefined ? first : Math.max(0, Math.min(2, v | 0)); } catch (e) { return first; } } // un téléphone commence en « moyenne »
 let scale = 1, seenW = 0;
 function fit() {
   if ((document.activeElement === nameBox || document.activeElement === codeBox) && seenW === innerWidth) return; // le clavier du téléphone est ouvert
   seenW = innerWidth; tall = innerWidth < innerHeight * 0.85; W = tall ? 720 : 1280; H = tall ? Math.round(Math.max(1080, Math.min(1600, 720 * innerHeight / innerWidth))) : 720;
-  scale = Math.min(innerWidth / W, innerHeight / H); const r = scale * Math.min(3, devicePixelRatio || 1);
+  scale = Math.min(innerWidth / W, innerHeight / H); const r = scale * Math.min(2, devicePixelRatio || 1); // au-delà de 2, le téléphone peine pour une netteté invisible
   canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
   canvas.style.width = Math.round(W * scale) + 'px'; canvas.style.height = Math.round(H * scale) + 'px'; canvas.style.marginTop = Math.max(0, Math.floor((innerHeight - H * scale) / 2)) + 'px';
   ctx.setTransform(r, 0, 0, r, 0, 0); placed.clear();
@@ -130,7 +130,7 @@ let aim = '', mark = null, runOn = false, lastEvent = 0, fx = [], tips = {}, tip
 function reset() { state = { t: 0, score: 0, gained: '' }; }
 function begin(players, seat, seed) { // seed null : la partie se calcule chez l'hôte
   les = null; online = !!ROOM.now; cast = players; me = seat; G = seed === null ? null : SIM.create({ seed, players, tune }); reset();
-  view = G ? SIM.unpack(G.pack()) : null; buf = []; off = null; jit = 0; aim = ''; mark = null; runOn = false; lastEvent = 0; fx = []; tips = {}; tip = null; endT = 0; prev = null; stride = {}; asked = false; held = false; note = '';
+  view = G ? SIM.unpack(G.pack()) : null; buf = []; off = null; jit = 0; late = tune.delay; lags = []; ghost = G ? null : SIM.create({ seed: 1, players, tune }); trail = []; sentAt.clear(); pt = 0; aim = ''; mark = null; runOn = false; lastEvent = 0; fx = []; tips = {}; tip = null; endT = 0; prev = null; stride = {}; asked = false; held = false; note = '';
   cam.free = false; cam.x = 9; cam.y = 58; if (JOURNAL) JOURNAL.clear(); scene = 'play';
 }
 function soloStart() { const seed = Number(params.get('seed')) || CONFIG.seed + saved.games; saved.games++; keep(); begin([{ name: saved.name || T.roles[saved.role].name, role: saved.role }], 0, seed); }
@@ -142,9 +142,29 @@ const lesson = () => les && LESSON.STEPS[les.i];
 function journal(s) { if (JOURNAL) { JOURNAL.set(s.n, JSON.stringify(s)); if (JOURNAL.size > 4000) JOURNAL.delete(JOURNAL.keys().next().value); } }
 function arrive(s) { // un état de l'hôte ; un état plus vieux que le dernier ne sert plus
   const last = buf[buf.length - 1]; if (last && s.n < last.n) return; journal(s);
-  const now = clock.now(), sample = s.t - now; if (off === null || sample > off) off = sample; else off += (sample - off) * 0.02;
-  jit = Math.max(jit * 0.98, off - sample); if (last && s.n === last.n) { buf[buf.length - 1] = SIM.unpack(s); return; }
-  buf.push(SIM.unpack(s)); if (buf.length > 20) buf.shift();
+  const now = clock.now(), sample = s.t - now; lags.push(sample); if (lags.length > 30) lags.shift(); const best = Math.max(...lags);
+  if (off === null || best > off) off = best; else off += (best - off) * 0.15; // l'hôte a calé un instant : on se recale sur lui en une ou deux secondes
+  jit = Math.max(jit * 0.97, off - sample); if (last && s.n === last.n) { buf[buf.length - 1] = SIM.unpack(s); return; }
+  buf.push(SIM.unpack(s)); if (buf.length > 20) buf.shift(); settle(buf[buf.length - 1].players[me]);
+}
+// Un ami marche tout de suite sur son écran, avec les mêmes règles de marche ; l'hôte garde le dernier mot.
+let ghost = null, trail = [], pt = 0, oid = 0, lags = []; const sentAt = new Map(), WALKS = ['dir', 'go', 'act', 'stop', 'run'];
+const jailed = v => v.players[me].caged >= 0 || v.players[me].away || v.phase !== 'play' || v.wait > 0;
+function shift(dx, dy) { const p = ghost.S.players[me]; p.x += dx; p.y += dy; for (const q of trail) { q.x += dx; q.y += dy; } }
+function settle(q) { // compare la place donnée par l'hôte à la nôtre au même moment, et corrige l'écart en douceur
+  if (!ghost || !q) return; const p = ghost.S.players[me]; if (!trail.length || !sentAt.has(q.got)) { if (!p.dir && !p.path.length) { p.x = q.x; p.y = q.y; p.a = q.a; trail = []; } return; }
+  const t = sentAt.get(q.got) + q.age; let i = trail.length - 1; while (i > 0 && trail[i].t > t) i--; const dx = q.x - trail[i].x, dy = q.y - trail[i].y, d = Math.hypot(dx, dy);
+  if (d > tune.fix_snap) shift(dx, dy); else if (d > 0.03) shift(dx * tune.fix_soft, dy * tune.fix_soft);
+}
+function learn(v) { // ce que l'hôte sait du décor et des autres
+  const S = ghost.S; S.wait = 0; S.phase = v.phase; S.open = v.open.slice(); v.keys.forEach((k, i) => { S.keys[i].got = k.got; }); S.lens.st = v.lens.st; S.lens.by = v.lens.by;
+  v.players.forEach((q, i) => { const p = S.players[i]; p.caged = q.caged; p.away = q.away; if (i !== me) { p.x = q.x; p.y = q.y; p.act = q.act; } });
+}
+function predict() {
+  const v = buf[buf.length - 1]; if (!ghost || !v || !view) return; pt += SIM.STEP; const q = v.players[me], p = ghost.S.players[me]; learn(v); let own = q;
+  if (jailed(v)) { p.x = q.x; p.y = q.y; p.a = q.a; p.dir = null; p.path = []; trail = []; }
+  else { ghost.walk(p); trail.push({ t: pt, x: p.x, y: p.y }); if (trail.length > 180) trail.shift(); own = { ...q, x: p.x, y: p.y, a: q.act >= 0 && !p.moving ? q.a : p.a, moving: p.moving, run: p.run }; }
+  view = { ...view, players: view.players.map((o, i) => i === me ? own : o) };
 }
 function blend(dt) { // entre deux états reçus, un peu dans le passé : le mouvement reste fluide
   if (!buf.length) return; late += (clamp(Math.max(tune.delay, jit + 1 / tune.send_rate), 0.05, 0.6) - late) * Math.min(1, dt * 2);
@@ -153,7 +173,11 @@ function blend(dt) { // entre deux états reçus, un peu dans le passé : le mou
   const k = clamp((t - a.t) / (b.t - a.t || 1)), mix = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) > 1.5 ? p : { ...p, x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k), a: p.a + SIM.turn(p.a, q.a) * k };
   view = { ...a, t: a.t + (b.t - a.t) * k, players: a.players.map((p, j) => b.players[j] ? mix(p, b.players[j]) : p), guards: a.guards.map(g => { const q = b.guards.find(h => h.n === g.n); return q ? mix(g, q) : g; }) };
 }
-function order(o) { if (G) G.order(me, o); else ROOM.order(o); }
+function order(o) {
+  if (G) { G.order(me, o); return; } if (!ROOM.now || !ROOM.now.up) return;
+  o.i = ++oid; sentAt.set(oid, pt); if (sentAt.size > 80) sentAt.delete(sentAt.keys().next().value); ROOM.order(o);
+  const v = buf[buf.length - 1]; if (ghost && v && !jailed(v) && WALKS.includes(o.k)) { learn(v); ghost.order(me, o); }
+}
 ROOM.ui = {
   go(s) { if (s === 'lobby') { G = null; view = null; reset(); } scene = s; }, scene: () => scene, match: () => G, begin, arrive, note: journal, held: () => held,
   fail(why) { G = null; view = null; reset(); state.note = why; scene = 'friends'; },
@@ -369,7 +393,7 @@ const scenes = {
   },
   pause: {
     update(dt) { if (!G) { state.t += dt; advance(dt); if (view) watch(dt); } if (scene === 'pause' && (pressed('KeyP') || pressed('Escape'))) unpause(); },
-    draw() { if (!view) { scenes.play.draw(); return; } drawWorld(); buttons = []; ctx.fillStyle = 'rgba(5,14,28,.8)'; ctx.fillRect(0, 0, W, H); const x = W / 2 - 260, y = H / 2 - 270; text(T.paused, W / 2, y - 40, 64, C.cream, 'center', 700, TITLE_FONT); button('resume', T.resume, x, y + 20, 520, 96, unpause); button('how', T.how, x, y + 134, 520, 80, () => { state.from = 'pause'; scene = 'help'; }, 'side'); button('mute', muted ? T.soundOff : T.sound, x, y + 232, 520, 80, () => setMuted(!muted), 'side'); button('fine', T.fine[WORLD.level], x, y + 330, 520, 80, () => { WORLD.setLevel((WORLD.level + 1) % 3); saved.level = WORLD.level; keep(); }, 'side'); button('quit', T.quit, x, y + 428, 520, 80, leave, 'side'); },
+    draw() { if (!view) { scenes.play.draw(); return; } drawWorld(); buttons = []; ctx.fillStyle = 'rgba(5,14,28,.8)'; ctx.fillRect(0, 0, W, H); const x = W / 2 - 260, y = H / 2 - 270; text(T.paused, W / 2, y - 40, 64, C.cream, 'center', 700, TITLE_FONT); button('resume', T.resume, x, y + 20, 520, 96, unpause); button('how', T.how, x, y + 134, 520, 80, () => { state.from = 'pause'; scene = 'help'; }, 'side'); button('mute', muted ? T.soundOff : T.sound, x, y + 232, 520, 80, () => setMuted(!muted), 'side'); button('fine', T.fine[WORLD.level], x, y + 330, 520, 80, () => { WORLD.setLevel((WORLD.level + 1) % 3); saved.level = WORLD.level; keep(); }, 'side'); button('quit', T.quit, x, y + 428, 520, 80, leave, 'side'); const r = ROOM.now; text(T.health(online && r && r.ms !== undefined ? r.ms : null, Math.round(1000 / beatMs)), W / 2, y + 544, 26, C.soft); },
   },
   results: {
     update(dt) { state.t += dt; if (pressed('Enter')) replay(); if (!G) advance(dt); },
@@ -383,7 +407,7 @@ const scenes = {
     },
   },
 };
-function advance(dt) { if (G) { G.step(); view = SIM.unpack(G.pack()); } else blend(dt); }
+function advance(dt) { if (G) { G.step(); view = SIM.unpack(G.pack()); } else { blend(dt); predict(); } }
 function unpause() { held = false; scene = 'play'; }
 function replay() { if (!online) soloStart(); else if (ROOM.now && ROOM.now.role === 'host') ROOM.start(); else if (ROOM.now) { asked = true; ROOM.again(); } }
 function leave() { ROOM.shut(); G = null; view = null; held = false; online = false; les = null; reset(); scene = 'title'; }
@@ -395,10 +419,11 @@ const wanted = new Set(); function show(el, x, y, w, h) { wanted.add(el); el.hid
 // ---- Loop: fixed step, frame time clamped ---------------------------------------------
 function step() { if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); } ROOM.beat(STEP); if (scene !== 'play') { padOff(); padBox = null; if (view) halt(); } scenes[scene].update(STEP); hit.clear(); }
 let last, acc = 0;
-function tick() { const now = clock.now(); acc += Math.min(now - last, 0.25); last = now; while (acc >= STEP) { step(); acc -= STEP; } drawFrame(); }
+function tick() { const now = clock.now(); let dt = Math.min(now - last, 0.25); if (Math.abs(dt - STEP) < 0.004) dt = STEP; acc += dt; last = now; // un écran à 60 images fait un pas par image, jamais zéro ou deux
+  while (acc >= STEP) { step(); acc -= STEP; } drawFrame(); }
 function drawFrame() { buttons = []; wanted.clear(); scenes[scene].draw(); for (const el of [nameBox, codeBox]) if (!wanted.has(el) && !el.hidden) { el.blur(); el.hidden = true; } }
-let shown = 0;
-function frame(now) { if (document.visibilityState === 'visible') { tick(); if (shown) WORLD.pace(now - shown); shown = now; } else shown = 0; requestAnimationFrame(frame); }
+let shown = 0, beatMs = 17;
+function frame(now) { if (document.visibilityState === 'visible') { tick(); if (shown) { WORLD.pace(now - shown); beatMs += (now - shown - beatMs) * 0.05; } shown = now; } else shown = 0; requestAnimationFrame(frame); }
 function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
 
 // ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----

@@ -3,7 +3,7 @@
 // Date: 2026-12-25
 // Le salon : qui est là, qui joue qui, et l'envoi de l'état. L'hôte calcule la partie, les autres la dessinent.
 window.ROOM = (function () {
-  const T = window.T_, { ROLES } = SIM, MOST = 4, BEAT = 2, SILENCE = 9;
+  const T = window.T_, { ROLES } = SIM, MOST = 4, BEAT = 2, SILENCE = 9, DEAF = 4.5; // DEAF : un ami sans nouvelles de l'hôte rappelle, s
   let room = null, ui = null, lock = null; // ui : ce que le jeu fournit (scènes, partie, sons)
   const tidy = (s, i) => String(s || '').replace(/[^\p{L}\p{M}\p{N} '-]/gu, '').trim().slice(0, 12) || 'Joueur ' + i;
   const link = () => location.protocol.startsWith('http') && room && room.code ? location.origin + location.pathname + '?salon=' + room.code : '';
@@ -40,6 +40,7 @@ window.ROOM = (function () {
     if (!p) return;
     p.quiet = 0;
     if (m.k === 'o' && room.playing && p.seat !== null && m.o && typeof m.o === 'object') ui.match().order(p.seat, m.o);
+    if (m.k === 'ping' && Number.isFinite(m.t)) room.link.send(id, { k: 'pong', t: m.t });
     if (m.k === 'role') setRole(p, m.role);
     if (m.k === 'again') { p.again = true; tell(); }
     if (m.k === 'bye') { room.link.drop(id); part(id); }
@@ -83,6 +84,7 @@ window.ROOM = (function () {
   }
   function receive(m) {
     room.quiet = 0; room.lostFor = 0;
+    if (m.k === 'pong') { room.ms = Math.max(0, Math.round(performance.now()) - m.t); return; }
     if (m.k === 'full') return lost(T.full);
     if (m.k === 'bye') return lost(T.closed);
     if (m.k === 'lobby' && Array.isArray(m.players)) {
@@ -100,11 +102,11 @@ window.ROOM = (function () {
       if (room.playing && (room.sendT += dt) >= 1 / CONFIG.send_rate.value) { room.sendT = 0; sendState(ui.held() ? 1 : 0); }
       if (room.beat >= BEAT) { room.beat = 0; tell(); }
     } else {
-      if (room.beat >= BEAT) { room.beat = 0; if (room.up) room.link.send({ k: 'ping' }); }
+      if (room.beat >= BEAT) { room.beat = 0; if (room.up) room.link.send({ k: 'ping', t: Math.round(performance.now()) }); }
       if (!room.known) return;
       room.quiet += dt; if (room.quiet > 4) room.lostFor += dt;
       if (room.lostFor > 90) return lost(T.lostRoom);
-      if (room.up && room.quiet > SILENCE && room.hold !== 2) { room.link.close(); room.up = false; room.retry = 0; }
+      if (room.up && room.quiet > DEAF && room.hold !== 2) { room.link.close(); room.up = false; room.retry = 0; }
       if (!room.up && !room.dialling && (room.retry -= dt) <= 0) dial();
     }
   }

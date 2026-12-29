@@ -315,9 +315,16 @@
     comp = new T.EffectComposer(gl, new T.WebGLRenderTarget(w * ratio, h * ratio, { type: T.HalfFloatType, samples: q.aa })); comp.setPixelRatio(ratio); comp.setSize(w, h); comp.addPass(new T.RenderPass(scene, cam)); if (q.bloom) comp.addPass(new T.UnrealBloomPass(new T.Vector2(w / 2, h / 2), K('bloom'), 0.5, 1.1)); comp.addPass(new T.OutputPass());
   }
   function size(w, h) { if (!ok) return; sized = [Math.max(1, w), Math.max(1, h)]; build(); }
-  function setLevel(n) { lv = n; fine = 1; seen = slow = 0; build(); }
-  let slow = 0, seen = 0; // un téléphone qui peine dessine moins fin : on compare la durée moyenne d'une image, sur deux secondes
-  function pace(ms) { if (CHEAP || !ready || ms > 1500) return; seen++; slow += ms; if (slow < 2000 || seen < 6) return; const mean = slow / seen; seen = slow = 0; if (mean > 31 && (lv < 2 || fine > 0.7)) { if (lv < 2) lv++; else fine -= 0.15; build(); } }
+  function setLevel(n) { lv = n; fine = 1; seen = slow = was = flat = rest = past.length = 0; build(); }
+  // Un téléphone qui peine dessine moins fin, tant que ça sert. Si deux baisses n'y changent rien, le frein est ailleurs
+  // (mode économie d'énergie, par exemple) : on rend la finesse, et on revérifie plus tard.
+  let slow = 0, seen = 0, was = 0, flat = 0, rest = 0; const past = [];
+  function pace(ms) {
+    if (CHEAP || !ready || ms > 1500) return; seen++; slow += Math.min(ms, 100); if (slow < 1200 || seen < 6) return; const mean = slow / seen; seen = slow = 0;
+    if (rest > 0) { rest -= 1.2; return; } if (mean <= 21 || (lv > 1 && fine <= 0.56)) { was = flat = past.length = 0; return; }
+    flat = was && mean > was * 0.93 ? flat + 1 : 0; was = mean; if (flat >= 2) { [lv, fine] = past[past.length - 2]; was = flat = past.length = 0; rest = 90; build(); return; }
+    past.push([lv, fine]); if (lv < 2) lv++; else fine = Math.max(0.55, fine - 0.15); build();
+  }
 
   // ---- La caméra -------------------------------------------------------------------------------------------------
   const ray = V(0, 0, 0); let VW = 1, VH = 1;

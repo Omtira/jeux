@@ -149,7 +149,8 @@
 
     // ---- Ordres des joueurs. Rien n'est cru sur parole : tout est contrôlé ici. -------------
     function order(seat, m) {
-      const p = S.players[seat]; if (!p || S.phase !== 'play' || S.wait > 0 || !m) return;
+      const p = S.players[seat]; if (p && m && Number.isFinite(m.i)) { p.got = m.i; p.gotT = S.t; } // le dernier ordre reçu : le téléphone s'y recale
+      if (!p || S.phase !== 'play' || S.wait > 0 || !m) return;
       const at = Number.isFinite(m.x) && Number.isFinite(m.y);
       if (m.k === 'run') { p.run = !!m.on && S.lens.by !== seat; return; }
       if (m.k === 'ping' && at) { if (S.t - (p.pinged || -9) > 0.8) { p.pinged = S.t; say('signal', m.x, m.y, seat); } return; }
@@ -294,14 +295,17 @@
       for (const g of S.guards) { if (S.phase !== 'play' || S.wait > 0) return; guardStep(g); }
       workStep(); boatStep();
     }
+    function walk(p) { // un pas de marche, et rien d'autre : un ami s'en sert pour bouger sans attendre l'hôte
+      const has = S.lens.by === p.seat; if (has) p.run = false;
+      if (p.dir && (p.dirT -= STEP) <= 0) p.dir = null;
+      p.moving = (p.dir ? steer : follow)(p, (p.run ? tune.run : tune.walk) * (has ? tune.carry : 1)); return has;
+    }
     function playerStep(p) {
       p.spot = Math.max(0, p.spot - STEP * 0.7); if (p.cool > 0) p.cool = Math.max(0, p.cool - STEP); if (p.mask > 0) p.mask = Math.max(0, p.mask - STEP);
       if (p.glareWait > 0) p.glareWait -= STEP; if (p.safe > 0) p.safe -= STEP;
       if (p.away) { p.moving = false; p.path = []; p.dir = null; return; }
       if (p.caged >= 0) { p.moving = false; p.dir = null; return; }
-      const has = S.lens.by === p.seat; if (has) p.run = false;
-      if (p.dir && (p.dirT -= STEP) <= 0) p.dir = null;
-      p.moving = (p.dir ? steer : follow)(p, (p.run ? tune.run : tune.walk) * (has ? tune.carry : 1));
+      const has = walk(p);
       if (has) { S.lens.x = p.x; S.lens.y = p.y; }
       p.hidden = tile(p.x, p.y) === 'b' && !has;
       if (p.moving && p.run) { p.mask = 0; if ((p.step += STEP) > 0.45) { p.step = 0; say('pas', p.x, p.y, p.seat); noise(p.x, p.y, tune.run_noise); } }
@@ -367,14 +371,14 @@
         n: S.tick, t: r2(S.t), h: PH.indexOf(S.phase), y: S.why, w: r2(S.wait), z: S.zone, c: S.chances, o: S.open.join(''), v: S.work.map(r2), r: r2(S.turned), wh: S.wheels.map(v => v > 0 ? 1 : 0),
         k: S.keys.map(k => [k.x, k.y, k.got ? 1 : 0]), x: S.loot.map(k => k.got ? 1 : 0).join(''), l: S.lamps.map(v => v > 0 ? 1 : 0).join(''),
         q: [L.st, L.by, r2(L.x), r2(L.y)],
-        p: S.players.map(p => [r2(p.x), r2(p.y), r2(p.a), (p.moving ? 1 : 0) | (p.run ? 2 : 0) | (p.hidden ? 4 : 0) | (p.away ? 8 : 0) | (p.mask > 0 ? 16 : 0), p.caged, p.path.length ? -1 : p.act, Math.ceil(p.cool), r2(p.spot), Math.ceil(p.mask)]),
+        p: S.players.map(p => [r2(p.x), r2(p.y), r2(p.a), (p.moving ? 1 : 0) | (p.run ? 2 : 0) | (p.hidden ? 4 : 0) | (p.away ? 8 : 0) | (p.mask > 0 ? 16 : 0), p.caged, p.path.length ? -1 : p.act, Math.ceil(p.cool), r2(p.spot), Math.ceil(p.mask), p.got || 0, p.got ? r2(S.t - p.gotT) : 0]),
         g: S.guards.map(g => [g.n, r2(g.x), r2(g.y), r2(g.a), STATES.indexOf(g.st), r2(Math.min(1, g.sus))]),
         e: S.events.map(e => [e.i, e.k, r2(e.x), r2(e.y), e.s]),
       };
       if (S.phase !== 'play') s.f = { kept: !S.lostOne, all: S.players.every(p => p.away || p.caged < 0), loot: S.loot.filter(k => k.got).length, stats: S.players.map(p => p.stats) };
       return s;
     }
-    return { S, step, order, setAway, pack, route, wall, blind, sees, inBeam, reach };
+    return { S, step, walk, order, setAway, pack, route, wall, blind, sees, inBeam, reach };
   }
   const STATES = ['ronde', 'va', 'cherche', 'chasse', 'dort'], PH = ['play', 'gagne', 'perdu'];
   function unpack(s) {
@@ -382,7 +386,7 @@
       n: s.n, t: s.t, phase: PH[s.h], why: s.y, wait: s.w, zone: s.z, chances: s.c, open: [...s.o].map(Number), work: s.v, turned: s.r, wheels: s.wh,
       keys: s.k.map(([x, y, g]) => ({ x, y, got: !!g })), loot: LOOT.map(([x, y], i) => ({ x: x + 0.5, y: y + 0.5, got: s.x[i] === '1' })), lamps: [...s.l].map(v => v === '1'),
       lens: { st: s.q[0], by: s.q[1], x: s.q[2], y: s.q[3] },
-      players: s.p.map((p, i) => ({ seat: i, x: p[0], y: p[1], a: p[2], moving: !!(p[3] & 1), run: !!(p[3] & 2), hidden: !!(p[3] & 4), away: !!(p[3] & 8), masked: !!(p[3] & 16), caged: p[4], act: p[5], cool: p[6], spot: p[7], mask: p[8] })),
+      players: s.p.map((p, i) => ({ seat: i, x: p[0], y: p[1], a: p[2], moving: !!(p[3] & 1), run: !!(p[3] & 2), hidden: !!(p[3] & 4), away: !!(p[3] & 8), masked: !!(p[3] & 16), caged: p[4], act: p[5], cool: p[6], spot: p[7], mask: p[8], got: p[9] || 0, age: p[10] || 0 })),
       guards: s.g.map(g => ({ n: g[0], kind: PLAN.guards[g[0]].kind, x: g[1], y: g[2], a: g[3], st: STATES[g[4]], sus: g[5] })),
       events: s.e.map(e => ({ i: e[0], k: e[1], x: e[2], y: e[3], s: e[4] })), end: s.f || null,
     };
